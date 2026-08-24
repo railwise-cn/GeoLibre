@@ -1,6 +1,14 @@
 import { useAppStore } from "@geolibre/core";
 import { type RefObject, useEffect } from "react";
 import { getLayerBounds, type MapController } from "@geolibre/map";
+import {
+  GEO_EDITOR_PLUGIN_ID,
+  cancelGeoEditorInteraction,
+  startGeoEditorDraw,
+  startGeoEditorLayerEdit,
+  subscribeGeoEditorInteraction,
+  type GeoEditorEmbedDrawMode,
+} from "@geolibre/plugins";
 import { captureMapImage } from "../lib/print-layout-export";
 import {
   buildEmbedEvent,
@@ -114,6 +122,9 @@ export function useEmbedApi(
     };
 
     const controller = () => mapControllerRef.current;
+    const unsubscribeGeoEditor = subscribeGeoEditorInteraction((event) => {
+      emit(event.type, event.payload as unknown as Record<string, unknown>);
+    });
 
     // -- verbs ---------------------------------------------------------------
 
@@ -208,6 +219,13 @@ export function useEmbedApi(
     const requireLayer = (layerId: string) =>
       requireEmbedLayer(useAppStore.getState().layers, layerId);
 
+    const ensureGeoEditor = async () => {
+      // Activation is idempotent at the plugin-manager boundary. Some builds
+      // report false when the plugin was already active, so the requested
+      // interaction remains the authoritative readiness check.
+      await mapAppAPI.activatePlugin?.(GEO_EDITOR_PLUGIN_ID);
+    };
+
     const runCommand = async (command: EmbedCommand): Promise<unknown> => {
       switch (command.type) {
         case "loadProject":
@@ -221,6 +239,27 @@ export function useEmbedApi(
           return;
         case "openTool":
           applyOpenTool(command);
+          return;
+        case "startDraw": {
+          await ensureGeoEditor();
+          const mode: GeoEditorEmbedDrawMode =
+            command.geometryType === "Point"
+              ? "marker"
+              : command.geometryType === "LineString"
+                ? "line"
+                : "polygon";
+          if (!startGeoEditorDraw(mode)) throw new Error("GeoEditor is not available for drawing");
+          return;
+        }
+        case "startEdit":
+          requireLayer(command.layerId);
+          await ensureGeoEditor();
+          if (!(await startGeoEditorLayerEdit(mapAppAPI, command.layerId))) {
+            throw new Error(`Layer "${command.layerId}" cannot be edited`);
+          }
+          return;
+        case "cancelInteraction":
+          await cancelGeoEditorInteraction(mapAppAPI);
           return;
         case "setLayerVisibility":
           requireLayer(command.layerId);
@@ -409,6 +448,7 @@ export function useEmbedApi(
 
     return () => {
       disposed = true;
+      unsubscribeGeoEditor();
       window.removeEventListener("message", handleMessage);
       unsubscribe();
       loadAbort?.abort();

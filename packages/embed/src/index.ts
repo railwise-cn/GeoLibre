@@ -47,6 +47,15 @@ export interface AddDataOptions {
   fit?: boolean;
 }
 
+export type DrawGeometryType = "Point" | "LineString" | "Polygon";
+
+export interface GeometryInteractionPayload {
+  feature: Record<string, unknown>;
+  geometry: Record<string, unknown> | null;
+  layerId: string | null;
+  featureCollection: Record<string, unknown>;
+}
+
 export type EmbedEventMap = {
   ready: { version: string };
   /**
@@ -59,6 +68,8 @@ export type EmbedEventMap = {
   selectionChanged: { layerId: string | null; featureIds: string[] };
   viewChanged: Viewport;
   toolCompleted: Record<string, unknown>;
+  drawCompleted: GeometryInteractionPayload;
+  editCompleted: GeometryInteractionPayload;
   serverFileWritten: { path: string; toolId: string };
 };
 
@@ -85,6 +96,9 @@ export interface GeoLibreEmbedClient {
     fit?: boolean;
   }): Promise<void>;
   openTool(id: string, params?: Record<string, string | number | boolean>): Promise<void>;
+  startDraw(geometryType: DrawGeometryType): Promise<void>;
+  startEdit(layerId: string): Promise<void>;
+  cancelInteraction(): Promise<void>;
   setLayerVisibility(layerId: string, visible: boolean): Promise<void>;
   listLayers(): Promise<LayerSummary[]>;
   setFilter(layerId: string, expression: unknown[] | null): Promise<void>;
@@ -166,6 +180,9 @@ export function connect(
     highlightFeature: (payload) =>
       send("highlightFeature", payload as unknown as Record<string, unknown>),
     openTool: (id, params = {}) => send("openTool", { id, params }),
+    startDraw: (geometryType) => send("startDraw", { geometryType }),
+    startEdit: (layerId) => send("startEdit", { layerId }),
+    cancelInteraction: () => send("cancelInteraction"),
     setLayerVisibility: (layerId, visible) => send("setLayerVisibility", { layerId, visible }),
     listLayers: () => send<LayerSummary[]>("listLayers"),
     setFilter: (layerId, expression) => send("setFilter", { layerId, expression }),

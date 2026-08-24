@@ -163,6 +163,40 @@ let editTargetLayerId: string | null = null;
 let savedSketchesCollection: FeatureCollection | null = null;
 /** The live Geoman instance backing the editor, used for clean teardown. */
 let geomanInstance: Geoman | null = null;
+
+export type GeoEditorInteractionEvent = {
+  type: "drawCompleted" | "editCompleted";
+  payload: {
+    feature: Feature;
+    geometry: Feature["geometry"];
+    layerId: string | null;
+    featureCollection: FeatureCollection;
+  };
+};
+
+const geoEditorInteractionListeners = new Set<(event: GeoEditorInteractionEvent) => void>();
+
+/** Subscribe to host-facing draw/edit completion events from the shared editor. */
+export function subscribeGeoEditorInteraction(
+  listener: (event: GeoEditorInteractionEvent) => void,
+): () => void {
+  geoEditorInteractionListeners.add(listener);
+  return () => geoEditorInteractionListeners.delete(listener);
+}
+
+function emitGeoEditorInteraction(
+  type: GeoEditorInteractionEvent["type"],
+  feature: Feature,
+): void {
+  if (!geoEditorControl) return;
+  const payload = {
+    feature,
+    geometry: feature.geometry,
+    layerId: editTargetLayerId ?? sketchesLayerId,
+    featureCollection: cloneFeatureCollection(geoEditorControl.getAllFeatureCollection()),
+  };
+  for (const listener of geoEditorInteractionListeners) listener({ type, payload });
+}
 /** Target layer's store visibility captured at session start, restored on end. */
 let editTargetOriginalVisible: boolean | null = null;
 /**
@@ -290,17 +324,19 @@ function getGeoEditorOptions(): GeoEditorOptions {
         },
       ],
     },
-    onFeatureCreate: () => {
+    onFeatureCreate: (feature) => {
       unionSketchesWithStoreOnNextSync = true;
       // Defer until Geoman commits the new feature to its feature store.
       queueMicrotask(() => {
         syncSketchesToStore();
         applySketchesMapDisplay();
+        emitGeoEditorInteraction("drawCompleted", feature);
       });
     },
-    onFeatureEdit: () => {
+    onFeatureEdit: (feature) => {
       syncSketchesToStore();
       applySketchesMapDisplay();
+      emitGeoEditorInteraction("editCompleted", feature);
     },
     onFeatureDelete: () => {
       syncSketchesToStore();
@@ -316,6 +352,33 @@ function getGeoEditorOptions(): GeoEditorOptions {
     onModeChange: () => applySketchesMapDisplay(),
     onSelectionChange: () => applySketchesMapDisplay(),
   };
+}
+
+export type GeoEditorEmbedDrawMode = "marker" | "line" | "polygon";
+
+/** Arm one of the geometry modes exposed by the embed API. */
+export function startGeoEditorDraw(mode: GeoEditorEmbedDrawMode): boolean {
+  if (!pluginActive || !geoEditorControl || editTargetLayerId) return false;
+  geoEditorControl.enableDrawMode(mode);
+  return true;
+}
+
+/** Begin an in-place edit session for a host-provided GeoJSON layer. */
+export async function startGeoEditorLayerEdit(
+  app: GeoLibreAppAPI,
+  layerId: string,
+): Promise<boolean> {
+  if (!pluginActive || !geoEditorControl) return false;
+  const started = await startLayerGeometryEdit(app, layerId);
+  if (!started || !geoEditorControl) return false;
+  geoEditorControl.enableEditMode("change");
+  return true;
+}
+
+/** Cancel the current draw or layer-edit session without saving pending edits. */
+export async function cancelGeoEditorInteraction(app: GeoLibreAppAPI): Promise<void> {
+  await geoEditorControl?.disableAllModes();
+  if (editTargetLayerId) await endLayerGeometryEdit(app, { save: false });
 }
 
 function handleGeomanEditSync(): void {

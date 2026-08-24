@@ -413,6 +413,12 @@ export {
   hasViewImportBaseline,
   loadViewFeaturesIntoEditor,
   buildEditorSaveCollection,
+  startGeoEditorDraw,
+  startGeoEditorLayerEdit,
+  cancelGeoEditorInteraction,
+  subscribeGeoEditorInteraction,
+  type GeoEditorEmbedDrawMode,
+  type GeoEditorInteractionEvent,
 } from "./plugins/maplibre-geo-editor";
 export {
   listViewVectorLayers,

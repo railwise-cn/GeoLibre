@@ -263,6 +263,29 @@ describe("parseEmbedRequest: v2 commands", () => {
       );
     }
   });
+
+  it("validates project geometry draw and edit commands", () => {
+    assert.deepEqual(parseEmbedRequest(message("startDraw", { geometryType: "Polygon" })), {
+      command: { type: "startDraw", geometryType: "Polygon" },
+      requestId: null,
+    });
+    assert.deepEqual(parseEmbedRequest(message("startEdit", { layerId: "project-geometry" })), {
+      command: { type: "startEdit", layerId: "project-geometry" },
+      requestId: null,
+    });
+    assert.deepEqual(parseEmbedRequest(message("cancelInteraction")), {
+      command: { type: "cancelInteraction" },
+      requestId: null,
+    });
+    for (const payload of [{}, { geometryType: "Circle" }, { geometryType: "point" }]) {
+      const parsed = parseEmbedRequest(message("startDraw", payload));
+      assert.ok(parsed && "error" in parsed);
+      assert.match(parsed.error, /^startDraw:/);
+    }
+    const invalidEdit = parseEmbedRequest(message("startEdit", { layerId: " " }));
+    assert.ok(invalidEdit && "error" in invalidEdit);
+    assert.match(invalidEdit.error, /^startEdit:/);
+  });
 });
 
 describe("parseEmbedRequest: setFilter", () => {

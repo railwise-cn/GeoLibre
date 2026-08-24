@@ -82,6 +82,44 @@ describe("@geolibre/embed client", () => {
     client.disconnect();
   });
 
+  it("sends draw, edit, and cancel commands and delivers geometry events", async () => {
+    const { iframe, receive, sent } = harness();
+    const pending = connect(iframe, { origin: "https://app.test" });
+    receive("ready", {});
+    const client = await pending;
+    const events: string[] = [];
+    client.on("drawCompleted", (payload) => events.push(String(payload.geometry?.type)));
+    client.on("editCompleted", (payload) => events.push(`edit:${String(payload.layerId)}`));
+
+    for (const [run, type, payload] of [
+      [() => client.startDraw("Polygon"), "startDraw", { geometryType: "Polygon" }],
+      [() => client.startEdit("project-geometry"), "startEdit", { layerId: "project-geometry" }],
+      [() => client.cancelInteraction(), "cancelInteraction", {}],
+    ] as const) {
+      const command = run();
+      const request = sent.at(-1)!.message;
+      assert.equal(request.type, type);
+      assert.deepEqual(request.payload, payload);
+      receive("ack", { requestId: request.requestId, ok: true });
+      await command;
+    }
+
+    receive("drawCompleted", {
+      feature: { type: "Feature", geometry: { type: "Polygon", coordinates: [] } },
+      geometry: { type: "Polygon", coordinates: [] },
+      layerId: "sketches",
+      featureCollection: { type: "FeatureCollection", features: [] },
+    });
+    receive("editCompleted", {
+      feature: { type: "Feature", geometry: { type: "Point", coordinates: [1, 2] } },
+      geometry: { type: "Point", coordinates: [1, 2] },
+      layerId: "project-geometry",
+      featureCollection: { type: "FeatureCollection", features: [] },
+    });
+    assert.deepEqual(events, ["Polygon", "edit:project-geometry"]);
+    client.disconnect();
+  });
+
   it("delivers ack to subscribers as well as to the waiting command", async () => {
     // `ack` is a key of EmbedEventMap, so `on("ack", ...)` type-checks — it has
     // to actually fire, including for an ack no request is waiting on.

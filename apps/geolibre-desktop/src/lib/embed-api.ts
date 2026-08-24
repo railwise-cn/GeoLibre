@@ -132,12 +132,18 @@ export interface EmbedHighlightTarget {
   fit: boolean;
 }
 
+/** Geometry types supported by the host-driven project-location editor. */
+export type EmbedDrawGeometryType = "Point" | "LineString" | "Polygon";
+
 /** A validated host → app command. */
 export type EmbedCommand =
   | { type: "loadProject"; url: string }
   | { type: "setView"; target: EmbedViewTarget }
   | { type: "highlightFeature"; target: EmbedHighlightTarget }
   | { type: "openTool"; id: string; params: Record<string, string> }
+  | { type: "startDraw"; geometryType: EmbedDrawGeometryType }
+  | { type: "startEdit"; layerId: string }
+  | { type: "cancelInteraction" }
   | { type: "setLayerVisibility"; layerId: string; visible: boolean }
   | { type: "listLayers" }
   | { type: "setFilter"; layerId: string; expression: unknown[] | null }
@@ -161,6 +167,8 @@ export type EmbedEventType =
   | "selectionChanged"
   | "viewChanged"
   | "toolCompleted"
+  | "drawCompleted"
+  | "editCompleted"
   | "serverFileWritten";
 
 /** An app → host message, ready to hand to `postMessage`. */
@@ -513,6 +521,27 @@ export function parseEmbedRequest(
         requestId,
       };
     }
+    case "startDraw": {
+      const geometryType = payload.geometryType;
+      if (
+        geometryType !== "Point" &&
+        geometryType !== "LineString" &&
+        geometryType !== "Polygon"
+      ) {
+        return fail("startDraw: geometryType must be Point, LineString, or Polygon");
+      }
+      return {
+        command: { type: "startDraw", geometryType },
+        requestId,
+      };
+    }
+    case "startEdit": {
+      const layerId = typeof payload.layerId === "string" ? payload.layerId.trim() : "";
+      if (!layerId) return fail("startEdit: layerId must be a non-empty string");
+      return { command: { type: "startEdit", layerId }, requestId };
+    }
+    case "cancelInteraction":
+      return { command: { type: "cancelInteraction" }, requestId };
     case "setLayerVisibility": {
       const layerId = typeof payload.layerId === "string" ? payload.layerId : "";
       if (!layerId || typeof payload.visible !== "boolean") {
