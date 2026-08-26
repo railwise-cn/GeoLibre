@@ -112,7 +112,13 @@ export function isEmbedOriginAllowed(
 
 /** Camera target for {@link EmbedCommand} `setView`. */
 export type EmbedViewTarget =
-  | { kind: "bbox"; bbox: [number, number, number, number] }
+  | {
+      kind: "bbox";
+      bbox: [number, number, number, number];
+      bearing?: number;
+      pitch?: number;
+      duration?: number;
+    }
   | {
       kind: "camera";
       center?: [number, number];
@@ -138,7 +144,9 @@ export type EmbedDrawGeometryType = "Point" | "LineString" | "Polygon";
 /** A validated host → app command. */
 export type EmbedCommand =
   | { type: "loadProject"; url: string }
+  | { type: "setBasemap"; styleUrl: string }
   | { type: "setView"; target: EmbedViewTarget }
+  | { type: "setTerrain"; enabled: boolean; exaggeration: number | null }
   | { type: "highlightFeature"; target: EmbedHighlightTarget }
   | { type: "openTool"; id: string; params: Record<string, string> }
   | { type: "startDraw"; geometryType: EmbedDrawGeometryType }
@@ -288,12 +296,20 @@ function featureIdString(value: unknown): string | null {
 
 function parseSetView(payload: Record<string, unknown>): EmbedViewTarget | null {
   const bbox = boundingBox(payload.bbox ?? payload.bounds);
-  if (bbox) return { kind: "bbox", bbox };
-  const center = coordinatePair(payload.center);
-  const zoom = finiteNumber(payload.zoom);
   const bearing = finiteNumber(payload.bearing);
   const pitch = finiteNumber(payload.pitch);
   const duration = finiteNumber(payload.duration);
+  if (bbox) {
+    return {
+      kind: "bbox",
+      bbox,
+      ...(bearing === null ? {} : { bearing }),
+      ...(pitch === null ? {} : { pitch }),
+      ...(duration === null ? {} : { duration }),
+    };
+  }
+  const center = coordinatePair(payload.center);
+  const zoom = finiteNumber(payload.zoom);
   // At least one camera property is required; an empty payload is a no-op the
   // host almost certainly did not mean, so it is reported as an error instead.
   if (!center && zoom === null && bearing === null && pitch === null) return null;
@@ -503,10 +519,37 @@ export function parseEmbedRequest(
       }
       return { command: { type: "loadProject", url: payload.url }, requestId };
     }
+    case "setBasemap": {
+      if (!isFetchableUrl(payload.styleUrl)) {
+        return fail("setBasemap: styleUrl must be an http(s) or root-relative URL");
+      }
+      return { command: { type: "setBasemap", styleUrl: payload.styleUrl }, requestId };
+    }
     case "setView": {
       const target = parseSetView(payload);
       if (!target) return fail("setView: expected a bbox or a center/zoom camera");
       return { command: { type: "setView", target }, requestId };
+    }
+    case "setTerrain": {
+      const exaggeration = payload.exaggeration;
+      if (
+        typeof payload.enabled !== "boolean" ||
+        (exaggeration !== undefined &&
+          (typeof exaggeration !== "number" ||
+            !Number.isFinite(exaggeration) ||
+            exaggeration < 0 ||
+            exaggeration > 5))
+      ) {
+        return fail("setTerrain: expected boolean enabled and exaggeration from 0 to 5");
+      }
+      return {
+        command: {
+          type: "setTerrain",
+          enabled: payload.enabled,
+          exaggeration: typeof exaggeration === "number" ? exaggeration : null,
+        },
+        requestId,
+      };
     }
     case "highlightFeature": {
       const target = parseHighlight(payload);

@@ -120,6 +120,36 @@ describe("@geolibre/embed client", () => {
     client.disconnect();
   });
 
+  it("sends terrain state and optional vertical exaggeration", async () => {
+    const { iframe, receive, sent } = harness();
+    const pending = connect(iframe, { origin: "https://app.test" });
+    receive("ready", {});
+    const client = await pending;
+
+    const command = client.setTerrain({ enabled: true, exaggeration: 1.35 });
+    const request = sent.at(-1)!.message;
+    assert.equal(request.type, "setTerrain");
+    assert.deepEqual(request.payload, { enabled: true, exaggeration: 1.35 });
+    receive("ack", { requestId: request.requestId, ok: true });
+    await command;
+    client.disconnect();
+  });
+
+  it("sends a basemap style URL", async () => {
+    const { iframe, receive, sent } = harness();
+    const pending = connect(iframe, { origin: "https://app.test" });
+    receive("ready", {});
+    const client = await pending;
+
+    const command = client.setBasemap("https://tiles.example.com/styles/city.json");
+    const request = sent.at(-1)!.message;
+    assert.equal(request.type, "setBasemap");
+    assert.deepEqual(request.payload, { styleUrl: "https://tiles.example.com/styles/city.json" });
+    receive("ack", { requestId: request.requestId, ok: true });
+    await command;
+    client.disconnect();
+  });
+
   it("delivers ack to subscribers as well as to the waiting command", async () => {
     // `ack` is a key of EmbedEventMap, so `on("ack", ...)` type-checks — it has
     // to actually fire, including for an ack no request is waiting on.

@@ -549,11 +549,56 @@ describe("parseEmbedRequest: loadProject", () => {
   });
 });
 
+describe("parseEmbedRequest: setBasemap", () => {
+  it("accepts an HTTPS or root-relative MapLibre style URL", () => {
+    for (const styleUrl of [
+      "https://tiles.example.com/styles/city.json",
+      "/gis/basemaps/imagery.json",
+    ]) {
+      assert.deepEqual(parseEmbedRequest(message("setBasemap", { styleUrl })), {
+        command: { type: "setBasemap", styleUrl },
+        requestId: null,
+      });
+    }
+  });
+
+  it("rejects missing and executable style URLs", () => {
+    for (const styleUrl of [undefined, "", "javascript:alert(1)", "data:text/json,{}"]) {
+      const parsed = parseEmbedRequest(message("setBasemap", { styleUrl }));
+      assert.ok(parsed && "error" in parsed);
+    }
+  });
+});
+
 describe("parseEmbedRequest: setView", () => {
   it("parses a bbox", () => {
     const parsed = parseEmbedRequest(message("setView", { bbox: [-1, -2, 3, 4] }));
     assert.deepEqual(parsed, {
       command: { type: "setView", target: { kind: "bbox", bbox: [-1, -2, 3, 4] } },
+      requestId: null,
+    });
+  });
+
+  it("keeps a 3D camera on a bbox fit", () => {
+    const parsed = parseEmbedRequest(
+      message("setView", {
+        bbox: [121.42, 29.81, 121.72, 30.02],
+        bearing: -18,
+        pitch: 55,
+        duration: 0,
+      }),
+    );
+    assert.deepEqual(parsed, {
+      command: {
+        type: "setView",
+        target: {
+          kind: "bbox",
+          bbox: [121.42, 29.81, 121.72, 30.02],
+          bearing: -18,
+          pitch: 55,
+          duration: 0,
+        },
+      },
       requestId: null,
     });
   });
@@ -577,6 +622,35 @@ describe("parseEmbedRequest: setView", () => {
   it("rejects an empty payload", () => {
     const parsed = parseEmbedRequest(message("setView", {}));
     assert.ok(parsed && "error" in parsed);
+  });
+});
+
+describe("parseEmbedRequest: setTerrain", () => {
+  it("parses terrain state with an optional bounded exaggeration", () => {
+    assert.deepEqual(parseEmbedRequest(message("setTerrain", { enabled: true })), {
+      command: { type: "setTerrain", enabled: true, exaggeration: null },
+      requestId: null,
+    });
+    assert.deepEqual(
+      parseEmbedRequest(message("setTerrain", { enabled: true, exaggeration: 1.35 })),
+      {
+        command: { type: "setTerrain", enabled: true, exaggeration: 1.35 },
+        requestId: null,
+      },
+    );
+  });
+
+  it("rejects invalid terrain state and unsafe exaggeration values", () => {
+    for (const payload of [
+      {},
+      { enabled: "yes" },
+      { enabled: true, exaggeration: -1 },
+      { enabled: true, exaggeration: 5.1 },
+      { enabled: true, exaggeration: Number.NaN },
+    ]) {
+      const parsed = parseEmbedRequest(message("setTerrain", payload));
+      assert.ok(parsed && "error" in parsed);
+    }
   });
 });
 

@@ -10,6 +10,7 @@ import {
   type GeoEditorEmbedDrawMode,
 } from "@geolibre/plugins";
 import { captureMapImage } from "../lib/print-layout-export";
+import { applyEmbedBasemapStyle } from "../lib/embed-basemap";
 import {
   buildEmbedEvent,
   buildEmbedLayer,
@@ -134,6 +135,7 @@ export function useEmbedApi(
     let loadAbort: AbortController | null = null;
     const dataLoadAborts = new Set<AbortController>();
     let dataLoadQueue: Promise<void> = Promise.resolve();
+    let basemapLoadQueue: Promise<void> = Promise.resolve();
 
     const queueDataLoad = <T>(operation: () => Promise<T>): Promise<T> => {
       const next = dataLoadQueue.then(operation, operation);
@@ -162,11 +164,43 @@ export function useEmbedApi(
     const applySetView = (command: Extract<EmbedCommand, { type: "setView" }>) => {
       const map = controller();
       if (!map) throw new Error("The map is not ready yet");
-      if (command.target.kind === "bbox") map.fitBounds(command.target.bbox);
+      if (command.target.kind === "bbox") {
+        const { kind: _kind, bbox, ...camera } = command.target;
+        map.fitBounds(bbox, camera);
+      }
       else {
         const { kind: _kind, ...camera } = command.target;
         map.flyTo(camera);
       }
+    };
+
+    const applySetBasemapNow = async (
+      command: Extract<EmbedCommand, { type: "setBasemap" }>,
+    ): Promise<void> => {
+      const map = controller()?.getMap();
+      if (!map) throw new Error("The map is not ready yet");
+      await applyEmbedBasemapStyle({
+        map,
+        styleUrl: command.styleUrl,
+        getState: () => useAppStore.getState(),
+      });
+    };
+
+    const applySetBasemap = (
+      command: Extract<EmbedCommand, { type: "setBasemap" }>,
+    ): Promise<void> => {
+      // MapLibre's style.load event does not identify the setStyle request that
+      // produced it. Serialize host-driven swaps so an older load can never ACK
+      // a newer command (or let a newer command ACK the wrong rendered style).
+      const next = basemapLoadQueue.then(
+        () => applySetBasemapNow(command),
+        () => applySetBasemapNow(command),
+      );
+      basemapLoadQueue = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
     };
 
     const applyHighlight = (command: Extract<EmbedCommand, { type: "highlightFeature" }>) => {
@@ -231,9 +265,23 @@ export function useEmbedApi(
         case "loadProject":
           await loadProjectFromUrl(command.url);
           return;
+        case "setBasemap":
+          await applySetBasemap(command);
+          return;
         case "setView":
           applySetView(command);
           return;
+        case "setTerrain": {
+          const map = controller();
+          if (!map) throw new Error("The map is not ready yet");
+          if (command.exaggeration !== null) {
+            map.setTerrainExaggeration(command.exaggeration);
+          }
+          if (!map.setTerrainEnabled(command.enabled)) {
+            throw new Error("The terrain renderer is not ready yet");
+          }
+          return;
+        }
         case "highlightFeature":
           applyHighlight(command);
           return;

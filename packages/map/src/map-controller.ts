@@ -4,6 +4,7 @@ import {
   DEFAULT_PROJECT_PREFERENCES,
   getPlanetaryBasemapByStyleUrl,
   getRegionalBasemapByStyleUrl,
+  getRuntimeEnvironment,
   isRegionalBasemapSentinel,
   PLANETARY_BASEMAP_SENTINEL_PREFIX,
   type RegionalBasemap,
@@ -113,9 +114,12 @@ const OPACITY_PAINT_PROPERTIES: Record<string, string[]> = {
   symbol: ["icon-opacity", "text-opacity"],
 };
 const TERRAIN_SOURCE_ID = "geolibre-terrain-dem";
+const DEFAULT_TERRAIN_TILE_URL =
+  getRuntimeEnvironment().VITE_GEOLIBRE_TERRAIN_TILE_URL?.trim() ||
+  "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
 const DEFAULT_TERRAIN_SOURCE: maplibregl.RasterDEMSourceSpecification = {
   type: "raster-dem",
-  tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+  tiles: [DEFAULT_TERRAIN_TILE_URL],
   tileSize: 256,
   maxzoom: 15,
   encoding: "terrarium",
@@ -1029,6 +1033,10 @@ export class MapController {
    * layer control would all stay disabled over a still-rendered old style.
    */
   private beginStyleSwap(): void {
+    // MapLibre clears terrain when a new style is applied. Remember an active
+    // host- or control-enabled terrain state so map-only embeds restore relief
+    // after the replacement style has loaded.
+    if (this.isTerrainEnabled()) this.terrainEnablePending = true;
     this.styleReady = false;
     this.basemapOriginalPaintValues.clear();
     this.removeLayerControl();
@@ -1484,7 +1492,10 @@ export class MapController {
     return width > 0 && height > 0 ? { width, height } : null;
   }
 
-  fitBounds(bounds: [number, number, number, number]): void {
+  fitBounds(
+    bounds: [number, number, number, number],
+    camera: { bearing?: number; pitch?: number; duration?: number } = {},
+  ): void {
     if (!this.map) return;
     if (bounds.some((value) => !Number.isFinite(value))) return;
     // A degenerate point-sized box cannot be fit; fly to the point instead.
@@ -1492,7 +1503,9 @@ export class MapController {
       this.map.flyTo({
         center: [bounds[0], bounds[1]],
         zoom: Math.max(this.map.getZoom(), 14),
-        duration: 800,
+        ...(typeof camera.bearing === "number" ? { bearing: camera.bearing } : {}),
+        ...(typeof camera.pitch === "number" ? { pitch: camera.pitch } : {}),
+        duration: typeof camera.duration === "number" ? camera.duration : 800,
       });
       return;
     }
@@ -1508,7 +1521,9 @@ export class MapController {
       ],
       {
         padding: FIT_BOUNDS_PADDING,
-        duration: 800,
+        ...(typeof camera.bearing === "number" ? { bearing: camera.bearing } : {}),
+        ...(typeof camera.pitch === "number" ? { pitch: camera.pitch } : {}),
+        duration: typeof camera.duration === "number" ? camera.duration : 800,
         ...(maxZoom === null ? {} : { maxZoom }),
       },
     );
@@ -2635,9 +2650,16 @@ export class MapController {
    * reconciled by handleStyleReady once the source lands.
    */
   private autoEnableTerrain(): void {
-    if (!this.terrainControl) return;
     if (this.map?.getSource(TERRAIN_SOURCE_ID)) {
-      this.terrainControl.setEnabled(true);
+      if (this.terrainControl) {
+        this.terrainControl.setEnabled(true);
+      } else if (!this.isTerrainEnabled()) {
+        this.map.setCenterClampedToGround(false);
+        this.map.setTerrain({
+          source: TERRAIN_SOURCE_ID,
+          exaggeration: this.terrainExaggeration,
+        });
+      }
       this.terrainEnablePending = false;
     } else {
       this.terrainEnablePending = true;
@@ -2731,6 +2753,10 @@ export class MapController {
    */
   setTerrainEnabled(enabled: boolean): boolean {
     if (!this.map) return false;
+    // A host can turn terrain off while a replacement style is still loading.
+    // Clear the deferred restoration first so style.load cannot undo that
+    // explicit choice after this method has already ACKed success.
+    if (!enabled) this.terrainEnablePending = false;
     if (enabled) {
       if (!this.addTerrainSource()) return false;
       if (this.terrainControl) {
@@ -2790,7 +2816,16 @@ export class MapController {
       ? Math.max(0, exaggeration)
       : this.terrainExaggeration;
     this.terrainExaggeration = safe;
-    this.terrainControl?.setExaggeration(safe);
+    if (this.terrainControl) {
+      this.terrainControl.setExaggeration(safe);
+      return;
+    }
+    // map-only embeds deliberately omit TerrainControl. Apply the cached value
+    // directly so setTerrain ACKs describe the pixels the host now sees.
+    const terrain = this.map?.getTerrain();
+    if (terrain?.source === TERRAIN_SOURCE_ID) {
+      this.map?.setTerrain({ ...terrain, exaggeration: safe });
+    }
   }
 
   /**

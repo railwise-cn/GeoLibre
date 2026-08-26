@@ -1079,6 +1079,26 @@ describe("MapController camera and query helpers", () => {
     assert.ok(!("maxZoom" in (fit.args[1] as object)));
   });
 
+  it("fits an extent with the host-supplied 3D camera", () => {
+    const { map, fake } = makeFakeMap();
+    const controller = controllerWith(map);
+
+    controller.fitBounds([-83.93, 35.94, -83.9, 35.97], {
+      bearing: -18,
+      pitch: 55,
+      duration: 0,
+    });
+
+    const fit = fake.calls.find((c) => c.method === "fitBounds");
+    assert.ok(fit);
+    assert.deepEqual(fit.args[1], {
+      padding: 40,
+      bearing: -18,
+      pitch: 55,
+      duration: 0,
+    });
+  });
+
   it("omits the fit ceiling when the canvas has not been laid out", () => {
     const { map, fake } = makeFakeMap();
     (map as { getCanvas: () => unknown }).getCanvas = () => ({
@@ -1745,6 +1765,67 @@ describe("MapController terrain auto-enable", () => {
     assert.equal(centerClamped, true);
   });
 
+  it("updates live exaggeration while the terrain control is hidden", () => {
+    let terrain: maplibregl.TerrainSpecification | null = null;
+    const sources = new Set<string>();
+    const map = {
+      getSource: (id: string) => (sources.has(id) ? {} : undefined),
+      addSource: (id: string) => {
+        sources.add(id);
+      },
+      getTerrain: () => terrain,
+      setTerrain: (spec: maplibregl.TerrainSpecification | null) => {
+        terrain = spec;
+      },
+      setCenterClampedToGround() {},
+    };
+    const controller = createMapController();
+    const internal = controller as unknown as { map: unknown; styleReady: boolean };
+    internal.map = map;
+    internal.styleReady = true;
+
+    assert.equal(controller.setTerrainEnabled(true), true);
+    controller.setTerrainExaggeration(1.35);
+
+    assert.equal(terrain?.source, "geolibre-terrain-dem");
+    assert.equal(terrain?.exaggeration, 1.35);
+  });
+
+  it("keeps a host disable authoritative across an in-progress style swap", () => {
+    let terrain: maplibregl.TerrainSpecification | null = null;
+    const sources = new Set<string>();
+    const map = {
+      getSource: (id: string) => (sources.has(id) ? {} : undefined),
+      addSource: (id: string) => {
+        sources.add(id);
+      },
+      getTerrain: () => terrain,
+      setTerrain: (spec: maplibregl.TerrainSpecification | null) => {
+        terrain = spec;
+      },
+      setCenterClampedToGround() {},
+    };
+    const controller = createMapController();
+    const internal = controller as unknown as {
+      map: unknown;
+      styleReady: boolean;
+      terrainEnablePending: boolean;
+      addTerrainSource(): boolean;
+      autoEnableTerrain(): void;
+    };
+    internal.map = map;
+    internal.styleReady = false;
+    internal.terrainEnablePending = true;
+
+    assert.equal(controller.setTerrainEnabled(false), true);
+    assert.equal(internal.terrainEnablePending, false);
+
+    internal.styleReady = true;
+    internal.addTerrainSource();
+    if (internal.terrainEnablePending) internal.autoEnableTerrain();
+    assert.equal(terrain, null);
+  });
+
   it("enables terrain when the Terrain control is turned on, without a click", () => {
     const prevDoc = (globalThis as { document?: unknown }).document;
     (globalThis as { document?: unknown }).document = makeTerrainDomStub();
@@ -1837,6 +1918,48 @@ describe("MapController terrain auto-enable", () => {
       if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = prevDoc;
     }
+  });
+
+  it("restores host-enabled terrain after a basemap style swap without a visible control", () => {
+    let terrain: maplibregl.TerrainSpecification | null = null;
+    const sources = new Set<string>(["geolibre-terrain-dem"]);
+    const map = {
+      getSource: (id: string) => (sources.has(id) ? {} : undefined),
+      addSource: (id: string) => {
+        sources.add(id);
+      },
+      getTerrain: () => terrain,
+      setTerrain: (spec: maplibregl.TerrainSpecification | null) => {
+        terrain = spec;
+      },
+      setCenterClampedToGround() {},
+    };
+    const controller = createMapController();
+    const internal = controller as unknown as {
+      map: unknown;
+      styleReady: boolean;
+      terrainEnablePending: boolean;
+      beginStyleSwap(): void;
+      addTerrainSource(): boolean;
+      autoEnableTerrain(): void;
+    };
+    internal.map = map;
+    internal.styleReady = true;
+
+    assert.equal(controller.setTerrainEnabled(true), true);
+    internal.beginStyleSwap();
+    assert.equal(internal.terrainEnablePending, true);
+
+    // Emulate MapLibre dropping style-owned sources and terrain, followed by
+    // the controller's style.load restoration sequence.
+    terrain = null;
+    sources.clear();
+    internal.styleReady = true;
+    internal.addTerrainSource();
+    internal.autoEnableTerrain();
+
+    assert.equal(terrain?.source, "geolibre-terrain-dem");
+    assert.equal(internal.terrainEnablePending, false);
   });
 });
 

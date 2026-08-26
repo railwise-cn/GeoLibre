@@ -11,7 +11,12 @@ export interface Viewport {
 }
 
 export type ViewTarget =
-  | { bbox: [number, number, number, number] }
+  | {
+      bbox: [number, number, number, number];
+      bearing?: number;
+      pitch?: number;
+      duration?: number;
+    }
   | {
       center?: [number, number];
       zoom?: number;
@@ -87,7 +92,9 @@ export interface ConnectOptions {
 
 export interface GeoLibreEmbedClient {
   loadProject(url: string): Promise<void>;
+  setBasemap(styleUrl: string): Promise<void>;
   setView(target: ViewTarget): Promise<void>;
+  setTerrain(options: { enabled: boolean; exaggeration?: number }): Promise<void>;
   highlightFeature(payload: {
     layerId: string;
     featureId?: string | number;
@@ -176,7 +183,13 @@ export function connect(
 
   const client: GeoLibreEmbedClient = {
     loadProject: (url) => send("loadProject", { url }),
+    setBasemap: (styleUrl) => send("setBasemap", { styleUrl }),
     setView: (target) => send("setView", target as unknown as Record<string, unknown>),
+    setTerrain: ({ enabled, exaggeration }) =>
+      send("setTerrain", {
+        enabled,
+        ...(exaggeration === undefined ? {} : { exaggeration }),
+      }),
     highlightFeature: (payload) =>
       send("highlightFeature", payload as unknown as Record<string, unknown>),
     openTool: (id, params = {}) => send("openTool", { id, params }),

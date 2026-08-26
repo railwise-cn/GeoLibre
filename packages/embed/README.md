@@ -55,13 +55,15 @@ the target of every outbound message and the filter on inbound ones.
 | `timeoutMs`         | 15000   | How long to wait for `ready`.           |
 | `requestTimeoutMs`  | 15000   | How long to wait for each command.      |
 
-| Method                                 | Resolves with           |
-| -------------------------------------- | ----------------------- |
-| `loadProject(url)`                     | `void`                  |
-| `setView(target)`                      | `void`                  |
-| `highlightFeature({ layerId, … })`     | `void`                  |
-| `openTool(id, params?)`                | `void`                  |
-| `setLayerVisibility(layerId, visible)` | `void`                  |
+| Method                                    | Resolves with |
+| ----------------------------------------- | ------------- |
+| `loadProject(url)`                        | `void`        |
+| `setBasemap(styleUrl)`                    | `void`        |
+| `setView(target)`                         | `void`        |
+| `setTerrain({ enabled, exaggeration? })`  | `void`        |
+| `highlightFeature({ layerId, … })`        | `void`        |
+| `openTool(id, params?)`                   | `void`        |
+| `setLayerVisibility(layerId, visible)`    | `void`        |
 | `listLayers()`                         | `LayerSummary[]`        |
 | `setFilter(layerId, expression)`       | `void`                  |
 | `getViewport()`                        | `Viewport`              |
