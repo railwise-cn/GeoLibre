@@ -8,6 +8,7 @@ import {
   EMBED_API_VERSION,
   EMBED_ORIGINS_ENV,
   buildEmbedEvent,
+  buildEmbedFeatureSelectionPayload,
   buildEmbedLayer,
   embedEventTargets,
   embedEventVersions,
@@ -248,6 +249,24 @@ describe("parseEmbedRequest: v2 commands", () => {
       command: { type: "exportImage" },
       requestId: null,
     });
+  });
+
+  it("accepts a nullable identify layer for ordinary embedded map clicks", () => {
+    assert.deepEqual(
+      parseEmbedRequest(message("setIdentifyLayer", { layerId: "geo-projects" })),
+      {
+        command: { type: "setIdentifyLayer", layerId: "geo-projects" },
+        requestId: null,
+      },
+    );
+    assert.deepEqual(parseEmbedRequest(message("setIdentifyLayer", { layerId: null })), {
+      command: { type: "setIdentifyLayer", layerId: null },
+      requestId: null,
+    });
+    assert.match(
+      (parseEmbedRequest(message("setIdentifyLayer", { layerId: "   " })) as { error: string }).error,
+      /non-empty string or null/,
+    );
   });
 
   it("rejects invalid addData URLs and options", () => {
@@ -516,6 +535,38 @@ describe("buildEmbedLayer", () => {
       () => buildEmbedLayer(addLayerSpec({ type: "wobble" }), []),
       /Unsupported layer type "wobble"/,
     );
+  });
+});
+
+describe("feature selection events", () => {
+  it("builds an enriched, stable payload for host-side project navigation", () => {
+    const geometry = { type: "Point", coordinates: [121.55, 29.87] } as const;
+    const payload = buildEmbedFeatureSelectionPayload({
+      layerId: "geo-projects",
+      featureId: "project-42",
+      properties: { entityType: "project", projectId: "project-42", label: "示例项目" },
+      geometry,
+    });
+
+    assert.deepEqual(payload, {
+      layerId: "geo-projects",
+      featureId: "project-42",
+      featureIds: ["project-42"],
+      properties: { entityType: "project", projectId: "project-42", label: "示例项目" },
+      geometry,
+      feature: {
+        type: "Feature",
+        id: "project-42",
+        properties: { entityType: "project", projectId: "project-42", label: "示例项目" },
+        geometry,
+      },
+    });
+    assert.deepEqual(buildEmbedEvent("featureSelected", payload), {
+      v: EMBED_API_VERSION,
+      source: EMBED_API_SOURCE,
+      type: "featureSelected",
+      payload,
+    });
   });
 });
 

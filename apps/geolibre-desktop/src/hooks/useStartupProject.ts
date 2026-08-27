@@ -4,7 +4,12 @@ import { useTranslation } from "react-i18next";
 import { dataUrlParameters, serviceUrlParameter } from "../lib/data-url";
 import { isTauri } from "../lib/is-tauri";
 import { projectUrlFromLocation } from "../lib/project-url";
-import { planStartup, startupDefaultProjection, type StartupPlan } from "../lib/startup-project";
+import {
+  mapProjectionFromSearch,
+  planStartup,
+  startupDefaultProjection,
+  type StartupPlan,
+} from "../lib/startup-project";
 import { openRecentProjectFile, RecentProjectGoneError } from "../lib/tauri-io";
 import { resolveProjectXyzLayers } from "../lib/xyz-url";
 import { DEFAULT_STARTUP_SETTINGS, useDesktopSettingsStore } from "./useDesktopSettings";
@@ -60,6 +65,9 @@ function currentStartupPlan(): StartupPlan {
     desktop: isTauri(),
     settings: useDesktopSettingsStore.getState().desktopSettings.startup,
     recentProjects: stored.length > 0 ? stored : loadRecentProjects(),
+    projection: mapProjectionFromSearch(
+      typeof window === "undefined" ? "" : window.location.search,
+    ),
   });
 }
 

@@ -5,6 +5,7 @@ import {
   normalizeDesktopSettings,
 } from "../apps/geolibre-desktop/src/hooks/useDesktopSettings";
 import {
+  mapProjectionFromSearch,
   planStartup,
   startupDefaultProjection,
   startupProjectPath,
@@ -67,6 +68,20 @@ describe("startupDefaultProjection", () => {
       startupDefaultProjection({ ...DEFAULT_STARTUP_SETTINGS, globeByDefault: false }),
       "mercator",
     );
+  });
+});
+
+describe("mapProjectionFromSearch", () => {
+  it("accepts the two supported projection names", () => {
+    assert.equal(mapProjectionFromSearch("?projection=mercator"), "mercator");
+    assert.equal(mapProjectionFromSearch("?projection=GLOBE"), "globe");
+    assert.equal(mapProjectionFromSearch("?projection=%20mercator%20"), "mercator");
+  });
+
+  it("ignores missing and unknown projection values", () => {
+    assert.equal(mapProjectionFromSearch(""), null);
+    assert.equal(mapProjectionFromSearch("?projection=lambert"), null);
+    assert.equal(mapProjectionFromSearch("?projection="), null);
   });
 });
 
@@ -138,6 +153,42 @@ describe("planStartup", () => {
         recentProjects: recent(PINNED),
       }),
       { kind: "default", projection: "mercator" },
+    );
+  });
+
+  it("uses a valid URL projection for an empty embedded workspace", () => {
+    assert.deepEqual(
+      planStartup({
+        explicitPayload: false,
+        desktop: false,
+        settings: { ...DEFAULT_STARTUP_SETTINGS, globeByDefault: true },
+        recentProjects: [],
+        projection: "mercator",
+      }),
+      { kind: "default", projection: "mercator" },
+    );
+  });
+
+  it("does not let a URL projection override an explicit payload or restored file", () => {
+    assert.deepEqual(
+      planStartup({
+        explicitPayload: true,
+        desktop: false,
+        settings: DEFAULT_STARTUP_SETTINGS,
+        recentProjects: [],
+        projection: "mercator",
+      }),
+      { kind: "payload" },
+    );
+    assert.deepEqual(
+      planStartup({
+        explicitPayload: false,
+        desktop: true,
+        settings: pinned,
+        recentProjects: [],
+        projection: "mercator",
+      }),
+      { kind: "restore", path: PINNED },
     );
   });
 });

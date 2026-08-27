@@ -71,6 +71,15 @@ export type EmbedEventMap = {
   ack: { requestId: string; ok: boolean; error?: string; result?: unknown };
   projectLoaded: { url: string | null; name: string; layerIds: string[] };
   selectionChanged: { layerId: string | null; featureIds: string[] };
+  /** The enriched single-feature event emitted for an ordinary map click. */
+  featureSelected: {
+    layerId: string;
+    featureId: string;
+    featureIds: string[];
+    properties: Record<string, unknown>;
+    geometry: Record<string, unknown> | null;
+    feature: Record<string, unknown>;
+  };
   viewChanged: Viewport;
   toolCompleted: Record<string, unknown>;
   drawCompleted: GeometryInteractionPayload;
@@ -95,6 +104,8 @@ export interface GeoLibreEmbedClient {
   setBasemap(styleUrl: string): Promise<void>;
   setView(target: ViewTarget): Promise<void>;
   setTerrain(options: { enabled: boolean; exaggeration?: number }): Promise<void>;
+  /** Choose the layer queried by ordinary map clicks, or null to disable. */
+  setIdentifyLayer(layerId: string | null): Promise<void>;
   highlightFeature(payload: {
     layerId: string;
     featureId?: string | number;
@@ -190,6 +201,7 @@ export function connect(
         enabled,
         ...(exaggeration === undefined ? {} : { exaggeration }),
       }),
+    setIdentifyLayer: (layerId) => send("setIdentifyLayer", { layerId }),
     highlightFeature: (payload) =>
       send("highlightFeature", payload as unknown as Record<string, unknown>),
     openTool: (id, params = {}) => send("openTool", { id, params }),

@@ -135,6 +135,28 @@ describe("@geolibre/embed client", () => {
     client.disconnect();
   });
 
+  it("selects and clears the layer used for ordinary map-click identification", async () => {
+    const { iframe, receive, sent } = harness();
+    const pending = connect(iframe, { origin: "https://app.test" });
+    receive("ready", {});
+    const client = await pending;
+
+    const select = client.setIdentifyLayer("geo-projects");
+    const selectRequest = sent.at(-1)!.message;
+    assert.equal(selectRequest.type, "setIdentifyLayer");
+    assert.deepEqual(selectRequest.payload, { layerId: "geo-projects" });
+    receive("ack", { requestId: selectRequest.requestId, ok: true });
+    await select;
+
+    const clear = client.setIdentifyLayer(null);
+    const clearRequest = sent.at(-1)!.message;
+    assert.equal(clearRequest.type, "setIdentifyLayer");
+    assert.deepEqual(clearRequest.payload, { layerId: null });
+    receive("ack", { requestId: clearRequest.requestId, ok: true });
+    await clear;
+    client.disconnect();
+  });
+
   it("sends a basemap style URL", async () => {
     const { iframe, receive, sent } = harness();
     const pending = connect(iframe, { origin: "https://app.test" });

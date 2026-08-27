@@ -147,6 +147,7 @@ export type EmbedCommand =
   | { type: "setBasemap"; styleUrl: string }
   | { type: "setView"; target: EmbedViewTarget }
   | { type: "setTerrain"; enabled: boolean; exaggeration: number | null }
+  | { type: "setIdentifyLayer"; layerId: string | null }
   | { type: "highlightFeature"; target: EmbedHighlightTarget }
   | { type: "openTool"; id: string; params: Record<string, string> }
   | { type: "startDraw"; geometryType: EmbedDrawGeometryType }
@@ -173,6 +174,7 @@ export type EmbedEventType =
   | "ack"
   | "projectLoaded"
   | "selectionChanged"
+  | "featureSelected"
   | "viewChanged"
   | "toolCompleted"
   | "drawCompleted"
@@ -254,6 +256,41 @@ export function buildEmbedEvent(
   version: 1 | 2 = EMBED_API_VERSION,
 ): EmbedEvent {
   return { v: version, source: EMBED_API_SOURCE, type, payload };
+}
+
+/**
+ * A rendered feature selected by a host-facing map click.
+ *
+ * Keep this shape independent of MapLibre's `MapGeoJSONFeature`: the latter
+ * carries prototype methods and runtime-only fields which must never cross a
+ * `postMessage` boundary. The embed hook builds this payload from plain
+ * GeoJSON values before publishing it.
+ */
+export interface EmbedFeatureSelection {
+  layerId: string;
+  featureId: string;
+  properties: Record<string, unknown>;
+  geometry: Geometry | null;
+}
+
+/** Build the enriched selection payload consumed by HZ business embeds. */
+export function buildEmbedFeatureSelectionPayload(
+  selection: EmbedFeatureSelection,
+): Record<string, unknown> {
+  const { layerId, featureId, properties, geometry } = selection;
+  return {
+    layerId,
+    featureId,
+    featureIds: [featureId],
+    properties,
+    geometry,
+    feature: {
+      type: "Feature",
+      id: featureId,
+      properties,
+      geometry,
+    },
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -547,6 +584,19 @@ export function parseEmbedRequest(
           type: "setTerrain",
           enabled: payload.enabled,
           exaggeration: typeof exaggeration === "number" ? exaggeration : null,
+        },
+        requestId,
+      };
+    }
+    case "setIdentifyLayer": {
+      const layerId = payload.layerId;
+      if (layerId !== null && (typeof layerId !== "string" || !layerId.trim())) {
+        return fail("setIdentifyLayer: layerId must be a non-empty string or null");
+      }
+      return {
+        command: {
+          type: "setIdentifyLayer",
+          layerId: typeof layerId === "string" ? layerId.trim() : null,
         },
         requestId,
       };

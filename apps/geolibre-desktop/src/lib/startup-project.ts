@@ -46,6 +46,18 @@ export function startupDefaultProjection(settings: StartupSettings): MapProjecti
 }
 
 /**
+ * Read an optional projection override from a launch URL.
+ *
+ * Embedded hosts use this to opt into a flat Web Mercator camera before the
+ * first MapLibre instance is created. Keep the parser deliberately narrow:
+ * unknown values do not change a user's persisted startup preference.
+ */
+export function mapProjectionFromSearch(search: string): MapProjection | null {
+  const value = new URLSearchParams(search).get("projection")?.trim().toLowerCase();
+  return value === "globe" || value === "mercator" ? value : null;
+}
+
+/**
  * What a launch has to settle before the shell may mount.
  *
  * - `payload` -- a `?project=`/`?data=` URL owns this launch. Its own loader
@@ -79,13 +91,18 @@ export function planStartup(options: {
   desktop: boolean;
   settings: StartupSettings;
   recentProjects: readonly RecentPath[];
+  /** Optional URL projection override for an empty embedded workspace. */
+  projection?: MapProjection | null;
 }): StartupPlan {
   if (options.explicitPayload) return { kind: "payload" };
   const path = options.desktop
     ? startupProjectPath(options.settings, options.recentProjects)
     : null;
   if (path) return { kind: "restore", path };
-  return { kind: "default", projection: startupDefaultProjection(options.settings) };
+  return {
+    kind: "default",
+    projection: options.projection ?? startupDefaultProjection(options.settings),
+  };
 }
 
 /**
