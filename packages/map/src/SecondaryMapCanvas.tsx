@@ -5,7 +5,11 @@ import {
   type MapViewState,
 } from "@geolibre/core";
 import { memo, useEffect, useMemo, useRef } from "react";
-import { createMapController, type MapController } from "./map-controller";
+import {
+  cooperativeGesturesFromSearch,
+  createMapController,
+  type MapController,
+} from "./map-controller";
 import "maplibre-gl/dist/maplibre-gl.css";
 
 export interface SecondaryMapCanvasProps {
@@ -83,6 +87,7 @@ export const SecondaryMapCanvas = memo(function SecondaryMapCanvas({
       styleUrl: state.basemapStyleUrl,
       mapView: initialView,
       mapPreferences: state.preferences.map,
+      cooperativeGestures: cooperativeGesturesFromSearch(),
       // No layer control: the shared layers/basemap are owned by the primary
       // map and the global store, so a second control here would fight them.
       controlVisibility: { "layer-control": false },

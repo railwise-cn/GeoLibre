@@ -35,7 +35,11 @@ import {
   type FeatureSelectionShape,
 } from "./feature-selection";
 import { isGlobeControlToggleClick } from "./globe-control-toggle";
-import { createMapController, type MapController } from "./map-controller";
+import {
+  cooperativeGesturesFromSearch,
+  createMapController,
+  type MapController,
+} from "./map-controller";
 import "maplibre-gl/dist/maplibre-gl.css";
 import "maplibre-gl-layer-control/style.css";
 import "./layer-control-overrides.css";
@@ -1166,6 +1170,7 @@ export const MapCanvas = memo(function MapCanvas({
       styleUrl: basemapStyleUrl,
       mapView,
       mapPreferences,
+      cooperativeGestures: cooperativeGesturesFromSearch(),
     });
     controller.current = mc;
     if (controllerRef) controllerRef.current = mc;

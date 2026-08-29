@@ -84,6 +84,32 @@ const DEFAULT_PROJECTION: maplibregl.ProjectionSpecification = {
   type: "globe",
 };
 const DEFAULT_MAX_PITCH = 85;
+
+/**
+ * Resolve the mobile gesture policy requested by an embed URL.
+ *
+ * `gestureMode` is the preferred name used by HZ-SMARTVIEW; `mobileGestures`
+ * is retained as a compatibility alias for older hosts.  The map package
+ * deliberately defaults to direct interaction so standalone GeoLibre keeps
+ * its historical behaviour.  Embeds opt into MapLibre's native cooperative
+ * handler with `?gestureMode=cooperative` (or the alias).
+ *
+ * @param search - A URL query string. When omitted, the current browser URL
+ *   is read when available; server-side callers receive the direct default.
+ */
+export function cooperativeGesturesFromSearch(search?: string): boolean {
+  const query =
+    search ??
+    (typeof window !== "undefined" && window.location ? window.location.search : "");
+  const params = new URLSearchParams(query);
+  for (const key of ["gestureMode", "mobileGestures"]) {
+    const value = params.get(key)?.trim().toLowerCase();
+    if (!value) continue;
+    return value === "cooperative";
+  }
+  return false;
+}
+
 /** Edge margin, in CSS pixels, kept free when fitting the camera to an extent. */
 const FIT_BOUNDS_PADDING = 40;
 const BLANK_BACKGROUND_LAYER_ID = "geolibre-blank-background";
@@ -526,6 +552,8 @@ export class MapController {
       styleUrl?: string;
       mapView?: MapViewState;
       mapPreferences?: MapPreferences;
+      /** Enable MapLibre's two-finger/cooperative touch gesture handler. */
+      cooperativeGestures?: boolean;
       /**
        * Override built-in control visibility before the controls are added.
        * Secondary (split/grid) map panes pass `{ "layer-control": false }` so
@@ -565,6 +593,7 @@ export class MapController {
       maxPitch,
       maxBounds: mapBoundsForPreferences(mapPreferences) ?? undefined,
       renderWorldCopies: mapPreferences.renderWorldCopies,
+      cooperativeGestures: options.cooperativeGestures ?? false,
       attributionControl: false,
       maplibreLogo: false,
       // preserveDrawingBuffer must stay true: the Print Layout composer and any
