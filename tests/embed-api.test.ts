@@ -269,6 +269,58 @@ describe("parseEmbedRequest: v2 commands", () => {
     );
   });
 
+  it("accepts and validates a touch identify tolerance", () => {
+    assert.deepEqual(
+      parseEmbedRequest(message("setIdentifyLayer", { layerId: "projects", tolerancePx: 28 })),
+      {
+        command: { type: "setIdentifyLayer", layerId: "projects", tolerancePx: 28 },
+        requestId: null,
+      },
+    );
+    for (const tolerancePx of [-1, 129, Number.NaN, Number.POSITIVE_INFINITY, "28"]) {
+      const parsed = parseEmbedRequest(message("setIdentifyLayer", { layerId: "projects", tolerancePx }));
+      assert.ok(parsed && "error" in parsed);
+      assert.match(parsed.error, /tolerancePx/);
+    }
+  });
+
+  it("parses partial updateLayer and removeLayer commands", () => {
+    assert.deepEqual(
+      parseEmbedRequest(
+        message("updateLayer", {
+          layerId: "projects",
+          spec: { geojson: { type: "FeatureCollection", features: [] }, visible: true },
+        }),
+      ),
+      {
+        command: {
+          type: "updateLayer",
+          layerId: "projects",
+          spec: { geojson: { type: "FeatureCollection", features: [] }, visible: true },
+        },
+        requestId: null,
+      },
+    );
+    assert.deepEqual(parseEmbedRequest(message("removeLayer", { layerId: "projects" })), {
+      command: { type: "removeLayer", layerId: "projects" },
+      requestId: null,
+    });
+    for (const payload of [
+      { layerId: "", spec: {} },
+      { layerId: "projects", spec: { id: "other" } },
+      { layerId: "projects", spec: { opacity: 2 } },
+      { layerId: "projects", spec: { source: { url: "javascript:alert(1)" } } },
+    ]) {
+      const parsed = parseEmbedRequest(message("updateLayer", payload));
+      assert.ok(parsed && "error" in parsed);
+      assert.match(parsed.error, /^updateLayer:/);
+    }
+    assert.deepEqual(parseEmbedRequest(message("removeLayer", { layerId: " " })), {
+      error: "removeLayer: layerId must be a non-empty string",
+      requestId: null,
+    });
+  });
+
   it("rejects invalid addData URLs and options", () => {
     for (const payload of [
       { url: "file:///tmp/data.geojson" },

@@ -1718,11 +1718,15 @@ export class MapController {
    * @param lngLat Geographic point as `[lng, lat]`.
    * @param layerId Optional store layer id to restrict the query to; omit to
    *   query every layer at the point.
+   * @param tolerancePx Optional CSS-pixel hit radius. When greater than zero,
+   *   the rendered-feature query uses a square around the point. This is useful
+   *   for touch targets where requiring a single exact pixel is impractical.
    * @returns One entry per matched feature, topmost first.
    */
   identifyFeatures(
     lngLat: [number, number],
     layerId?: string,
+    tolerancePx = 0,
   ): Array<{
     layerId: string;
     featureId: string | null;
@@ -1731,6 +1735,16 @@ export class MapController {
   }> {
     if (!this.map) return [];
     const point = this.map.project(lngLat);
+    const tolerance = Number.isFinite(tolerancePx)
+      ? Math.min(128, Math.max(0, tolerancePx))
+      : 0;
+    const queryGeometry =
+      tolerance > 0
+        ? ([
+            [point.x - tolerance, point.y - tolerance],
+            [point.x + tolerance, point.y + tolerance],
+          ] as [[number, number], [number, number]])
+        : point;
     const targets = layerId
       ? this.syncedLayers.filter((layer) => layer.id === layerId)
       : this.syncedLayers;
@@ -1743,7 +1757,7 @@ export class MapController {
     for (const layer of targets) {
       const styleIds = this.getNativeLayerIds(layer);
       if (styleIds.length === 0) continue;
-      const features = this.map.queryRenderedFeatures(point, {
+      const features = this.map.queryRenderedFeatures(queryGeometry, {
         layers: styleIds,
       });
       for (const feature of features) {

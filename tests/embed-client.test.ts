@@ -154,6 +154,40 @@ describe("@geolibre/embed client", () => {
     assert.deepEqual(clearRequest.payload, { layerId: null });
     receive("ack", { requestId: clearRequest.requestId, ok: true });
     await clear;
+
+    const tolerant = client.setIdentifyLayer("geo-projects", { tolerancePx: 28 });
+    const tolerantRequest = sent.at(-1)!.message;
+    assert.deepEqual(tolerantRequest.payload, { layerId: "geo-projects", tolerancePx: 28 });
+    receive("ack", { requestId: tolerantRequest.requestId, ok: true });
+    await tolerant;
+    client.disconnect();
+  });
+
+  it("sends in-place layer update and removal commands", async () => {
+    const { iframe, receive, sent } = harness();
+    const pending = connect(iframe, { origin: "https://app.test" });
+    receive("ready", {});
+    const client = await pending;
+
+    const update = client.updateLayer("geo-projects", {
+      geojson: { type: "FeatureCollection", features: [] },
+      visible: true,
+    });
+    const updateRequest = sent.at(-1)!.message;
+    assert.equal(updateRequest.type, "updateLayer");
+    assert.deepEqual(updateRequest.payload, {
+      layerId: "geo-projects",
+      spec: { geojson: { type: "FeatureCollection", features: [] }, visible: true },
+    });
+    receive("ack", { requestId: updateRequest.requestId, ok: true });
+    await update;
+
+    const remove = client.removeLayer("geo-projects");
+    const removeRequest = sent.at(-1)!.message;
+    assert.equal(removeRequest.type, "removeLayer");
+    assert.deepEqual(removeRequest.payload, { layerId: "geo-projects" });
+    receive("ack", { requestId: removeRequest.requestId, ok: true });
+    await remove;
     client.disconnect();
   });
 

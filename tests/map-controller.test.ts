@@ -30,6 +30,7 @@ interface FakeMap {
   layers: Map<string, Record<string, unknown>>;
   calls: { method: string; args: unknown[] }[];
   setDataCalls: { id: string; data: unknown }[];
+  identifyQueries: { point: unknown; options?: { layers?: string[] } }[];
   queueRenderedFeatures: (features: unknown[]) => void;
 }
 
@@ -50,6 +51,7 @@ function makeFakeMap(initialBasemapLayers: string[] = ["basemap-bg"]): {
   const order: string[] = [];
   const calls: { method: string; args: unknown[] }[] = [];
   const setDataCalls: { id: string; data: unknown }[] = [];
+  const identifyQueries: { point: unknown; options?: { layers?: string[] } }[] = [];
   const images = new Set<string>();
   let pendingRenderedFeatures: unknown[] = [];
 
@@ -157,7 +159,8 @@ function makeFakeMap(initialBasemapLayers: string[] = ["basemap-bg"]): {
     setLayerZoomRange: record("setLayerZoomRange"),
     // Camera + query helpers used by the controller's public methods.
     project: (lngLat: [number, number]) => ({ x: lngLat[0], y: lngLat[1] }),
-    queryRenderedFeatures: (_point?: unknown, opts?: { layers?: string[] }) => {
+    queryRenderedFeatures: (point?: unknown, opts?: { layers?: string[] }) => {
+      identifyQueries.push({ point, options: opts });
       // Honor the layers filter the real map applies, and do NOT clear the
       // queue on read: identifyFeatures calls this once per synced layer, so
       // clearing here would starve every layer after the first.
@@ -205,6 +208,7 @@ function makeFakeMap(initialBasemapLayers: string[] = ["basemap-bg"]): {
     queueRenderedFeatures: (features) => {
       pendingRenderedFeatures = features;
     },
+    identifyQueries,
   };
   return { map, fake };
 }
@@ -1223,6 +1227,26 @@ describe("MapController camera and query helpers", () => {
 
     assert.equal(controller.identifyFeatures([0, 0], "a").length, 0);
     assert.equal(controller.identifyFeatures([0, 0], "b").length, 1);
+  });
+
+  it("uses a CSS-pixel query box for tolerant identify", () => {
+    const { map, fake } = makeFakeMap();
+    const controller = controllerWith(map);
+    controller.syncLayers([pointLayer("a")]);
+
+    fake.queueRenderedFeatures([
+      {
+        id: "nearby",
+        layer: { id: circleId("a") },
+        properties: { name: "Nearby" },
+        geometry: { type: "Point", coordinates: [0, 0] },
+      },
+    ]);
+
+    const hits = controller.identifyFeatures([10, 20], "a", 28);
+    assert.equal(hits.length, 1);
+    assert.deepEqual(fake.identifyQueries.at(-1)?.point, [[-18, -8], [38, 48]]);
+    assert.deepEqual(fake.identifyQueries.at(-1)?.options, { layers: [circleId("a")] });
   });
 
   it("writes story opacity directly to the native paint property", () => {

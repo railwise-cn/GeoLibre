@@ -46,6 +46,18 @@ export interface AddLayerSpec {
   beforeId?: string;
 }
 
+/** A partial layer specification used to mutate an existing live layer. */
+export type LayerUpdateSpec = Partial<AddLayerSpec> & {
+  /** The target id is normally supplied separately and is optional here. */
+  id?: string;
+};
+
+/** Options for tolerant map-click identification. */
+export interface IdentifyOptions {
+  /** Hit radius in CSS pixels. Zero preserves exact point identification. */
+  tolerancePx?: number;
+}
+
 export interface AddDataOptions {
   styleUrl?: string;
   /** Fit the map to the newly added data. Defaults to true. */
@@ -105,7 +117,7 @@ export interface GeoLibreEmbedClient {
   setView(target: ViewTarget): Promise<void>;
   setTerrain(options: { enabled: boolean; exaggeration?: number }): Promise<void>;
   /** Choose the layer queried by ordinary map clicks, or null to disable. */
-  setIdentifyLayer(layerId: string | null): Promise<void>;
+  setIdentifyLayer(layerId: string | null, options?: IdentifyOptions | number): Promise<void>;
   highlightFeature(payload: {
     layerId: string;
     featureId?: string | number;
@@ -118,6 +130,10 @@ export interface GeoLibreEmbedClient {
   startEdit(layerId: string): Promise<void>;
   cancelInteraction(): Promise<void>;
   setLayerVisibility(layerId: string, visible: boolean): Promise<void>;
+  /** Update an existing logical layer without replacing the iframe. */
+  updateLayer(layerId: string, spec: LayerUpdateSpec): Promise<void>;
+  /** Remove an existing logical layer without replacing the iframe. */
+  removeLayer(layerId: string): Promise<void>;
   listLayers(): Promise<LayerSummary[]>;
   setFilter(layerId: string, expression: unknown[] | null): Promise<void>;
   getViewport(): Promise<Viewport>;
@@ -201,7 +217,15 @@ export function connect(
         enabled,
         ...(exaggeration === undefined ? {} : { exaggeration }),
       }),
-    setIdentifyLayer: (layerId) => send("setIdentifyLayer", { layerId }),
+    setIdentifyLayer: (layerId, options) =>
+      send("setIdentifyLayer", {
+        layerId,
+        ...(typeof options === "number"
+          ? { tolerancePx: options }
+          : options?.tolerancePx === undefined
+            ? {}
+            : { tolerancePx: options.tolerancePx }),
+      }),
     highlightFeature: (payload) =>
       send("highlightFeature", payload as unknown as Record<string, unknown>),
     openTool: (id, params = {}) => send("openTool", { id, params }),
@@ -209,6 +233,8 @@ export function connect(
     startEdit: (layerId) => send("startEdit", { layerId }),
     cancelInteraction: () => send("cancelInteraction"),
     setLayerVisibility: (layerId, visible) => send("setLayerVisibility", { layerId, visible }),
+    updateLayer: (layerId, spec) => send("updateLayer", { layerId, spec }),
+    removeLayer: (layerId) => send("removeLayer", { layerId }),
     listLayers: () => send<LayerSummary[]>("listLayers"),
     setFilter: (layerId, expression) => send("setFilter", { layerId, expression }),
     getViewport: () => send<Viewport>("getViewport"),

@@ -1,4 +1,4 @@
-import { useAppStore } from "@geolibre/core";
+import { useAppStore, type GeoLibreLayer } from "@geolibre/core";
 import { type RefObject, useEffect } from "react";
 import { getLayerBounds, sourceId, type MapController } from "@geolibre/map";
 import type { Geometry } from "geojson";
@@ -179,6 +179,9 @@ export function useEmbedApi(
     // The URL the current project came from, echoed in `projectLoaded` so the
     // host can tell its own load from one the user triggered.
     let projectSourceUrl: string | null = projectUrlFromLocation();
+    // A host can enlarge the click target for touch UIs without changing the
+    // legacy store shape. Zero keeps the historical exact-point behavior.
+    let identifyTolerancePx = 0;
     let loadAbort: AbortController | null = null;
     const dataLoadAborts = new Set<AbortController>();
     let dataLoadQueue: Promise<void> = Promise.resolve();
@@ -331,6 +334,7 @@ export function useEmbedApi(
         }
         case "setIdentifyLayer": {
           if (command.layerId !== null) requireLayer(command.layerId);
+          identifyTolerancePx = command.layerId === null ? 0 : command.tolerancePx ?? 0;
           useAppStore.getState().setIdentifyLayer(command.layerId);
           return;
         }
@@ -364,6 +368,22 @@ export function useEmbedApi(
         case "setLayerVisibility":
           requireLayer(command.layerId);
           useAppStore.getState().setLayerVisibility(command.layerId, command.visible);
+          return;
+        case "updateLayer": {
+          const layer = requireLayer(command.layerId);
+          const patch = { ...command.spec };
+          // The id is addressed out-of-band. Ignore a redundant matching id so
+          // it cannot accidentally become a new logical layer identity.
+          delete patch.id;
+          if (patch.name !== undefined && !patch.name.trim()) {
+            throw new Error("updateLayer: name must be a non-empty string");
+          }
+          useAppStore.getState().updateLayer(layer.id, patch as Partial<GeoLibreLayer>);
+          return;
+        }
+        case "removeLayer":
+          requireLayer(command.layerId);
+          useAppStore.getState().removeLayer(command.layerId);
           return;
         case "listLayers":
           return embedLayerSummaries(useAppStore.getState().layers);
@@ -684,7 +704,13 @@ export function useEmbedApi(
       const map = controller()?.getMap();
       if (!map) return;
       const sequence = ++clickSequence.value;
-      const hits = controller()?.identifyFeatures([event.lngLat.lng, event.lngLat.lat]) ?? [];
+      const identifyLayerId = useAppStore.getState().identifyLayerId ?? undefined;
+      const hits =
+        controller()?.identifyFeatures(
+          [event.lngLat.lng, event.lngLat.lat],
+          identifyLayerId,
+          identifyTolerancePx,
+        ) ?? [];
       // Project points are the primary HZ target. Prefer them over an
       // intersecting rail line, then prefer any other point feature over a
       // polygon/line hit so a click remains useful for station layers too.

@@ -15,7 +15,12 @@
 import type { Feature, Geometry } from "geojson";
 import { LAYER_TYPES, hasRestorableLayerSource, validateMapExpression } from "@geolibre/core";
 import type { GeoLibreLayer } from "@geolibre/core";
-import { EMBED_API_SOURCE, EMBED_API_VERSION, type AddLayerSpec } from "@geolibre/embed";
+import {
+  EMBED_API_SOURCE,
+  EMBED_API_VERSION,
+  type AddLayerSpec,
+  type LayerUpdateSpec,
+} from "@geolibre/embed";
 
 export { EMBED_API_SOURCE, EMBED_API_VERSION };
 /** Versions understood by the app. V1 remains accepted for existing hosts. */
@@ -141,19 +146,33 @@ export interface EmbedHighlightTarget {
 /** Geometry types supported by the host-driven project-location editor. */
 export type EmbedDrawGeometryType = "Point" | "LineString" | "Polygon";
 
+/**
+ * A partial project-layer specification accepted by the live embed bridge.
+ *
+ * `updateLayer` deliberately does not require the host to resend fields that
+ * are unchanged.  The runtime merges the supplied fields onto the existing
+ * logical layer, then lets the normal layer-sync pass update MapLibre in place.
+ */
+export type EmbedLayerUpdateSpec = Partial<AddLayerSpec> & {
+  /** The id is optional in a patch, but when present must match the target. */
+  id?: string;
+};
+
 /** A validated host → app command. */
 export type EmbedCommand =
   | { type: "loadProject"; url: string }
   | { type: "setBasemap"; styleUrl: string }
   | { type: "setView"; target: EmbedViewTarget }
   | { type: "setTerrain"; enabled: boolean; exaggeration: number | null }
-  | { type: "setIdentifyLayer"; layerId: string | null }
+  | { type: "setIdentifyLayer"; layerId: string | null; tolerancePx?: number }
   | { type: "highlightFeature"; target: EmbedHighlightTarget }
   | { type: "openTool"; id: string; params: Record<string, string> }
   | { type: "startDraw"; geometryType: EmbedDrawGeometryType }
   | { type: "startEdit"; layerId: string }
   | { type: "cancelInteraction" }
   | { type: "setLayerVisibility"; layerId: string; visible: boolean }
+  | { type: "updateLayer"; layerId: string; spec: EmbedLayerUpdateSpec }
+  | { type: "removeLayer"; layerId: string }
   | { type: "listLayers" }
   | { type: "setFilter"; layerId: string; expression: unknown[] | null }
   | { type: "getViewport" }
@@ -360,6 +379,14 @@ function parseSetView(payload: Record<string, unknown>): EmbedViewTarget | null 
   };
 }
 
+function parseIdentifyTolerance(value: unknown): number | null {
+  if (value === undefined) return 0;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 128) {
+    return null;
+  }
+  return value;
+}
+
 function parseHighlight(payload: Record<string, unknown>): EmbedHighlightTarget | null {
   const layerId = typeof payload.layerId === "string" ? payload.layerId : "";
   if (!layerId) return null;
@@ -376,6 +403,51 @@ function parseHighlight(payload: Record<string, unknown>): EmbedHighlightTarget 
   // Clearing the highlight is expressed as `{layerId}` with neither ids nor a
   // filter, so an empty target is valid here (unlike setView).
   return { layerId, featureIds: ids, filter, fit: payload.fit === true };
+}
+
+/** Validate a partial layer specification without requiring a source on every patch. */
+function parseLayerUpdateSpec(
+  value: unknown,
+  layerId: string,
+): LayerUpdateSpec | null {
+  if (!isRecord(value)) return null;
+  if (
+    value.id !== undefined &&
+    (typeof value.id !== "string" || value.id !== layerId)
+  ) {
+    return null;
+  }
+  if (
+    value.name !== undefined &&
+    (typeof value.name !== "string" || !value.name.trim())
+  ) {
+    return null;
+  }
+  if (
+    value.type !== undefined &&
+    (typeof value.type !== "string" || !LAYER_TYPES.includes(value.type as (typeof LAYER_TYPES)[number]))
+  ) {
+    return null;
+  }
+  if (value.source !== undefined && !isRecord(value.source)) return null;
+  if (value.visible !== undefined && typeof value.visible !== "boolean") return null;
+  if (
+    value.opacity !== undefined &&
+    (typeof value.opacity !== "number" ||
+      !Number.isFinite(value.opacity) ||
+      value.opacity < 0 ||
+      value.opacity > 1)
+  ) {
+    return null;
+  }
+  if (value.style !== undefined && !isRecord(value.style)) return null;
+  if (value.metadata !== undefined && !isRecord(value.metadata)) return null;
+  if (value.geojson !== undefined && !isRecord(value.geojson)) return null;
+  if (value.beforeId !== undefined && typeof value.beforeId !== "string") return null;
+
+  const blocked = blockedSpecUrl(value);
+  if (blocked) return null;
+  return value as LayerUpdateSpec;
 }
 
 function parseToolParams(value: unknown): Record<string, string> {
@@ -593,10 +665,15 @@ export function parseEmbedRequest(
       if (layerId !== null && (typeof layerId !== "string" || !layerId.trim())) {
         return fail("setIdentifyLayer: layerId must be a non-empty string or null");
       }
+      const tolerancePx = parseIdentifyTolerance(payload.tolerancePx);
+      if (tolerancePx === null) {
+        return fail("setIdentifyLayer: tolerancePx must be a finite number from 0 to 128");
+      }
       return {
         command: {
           type: "setIdentifyLayer",
           layerId: typeof layerId === "string" ? layerId.trim() : null,
+          ...(payload.tolerancePx === undefined ? {} : { tolerancePx }),
         },
         requestId,
       };
@@ -644,6 +721,22 @@ export function parseEmbedRequest(
         command: { type: "setLayerVisibility", layerId, visible: payload.visible },
         requestId,
       };
+    }
+    case "updateLayer": {
+      const layerId = typeof payload.layerId === "string" ? payload.layerId.trim() : "";
+      if (!layerId) return fail("updateLayer: layerId must be a non-empty string");
+      const spec = parseLayerUpdateSpec(payload.spec, layerId);
+      if (!spec) {
+        return fail(
+          "updateLayer: invalid partial layer specification (id must match layerId, values must be valid)",
+        );
+      }
+      return { command: { type: "updateLayer", layerId, spec }, requestId };
+    }
+    case "removeLayer": {
+      const layerId = typeof payload.layerId === "string" ? payload.layerId.trim() : "";
+      if (!layerId) return fail("removeLayer: layerId must be a non-empty string");
+      return { command: { type: "removeLayer", layerId }, requestId };
     }
     case "listLayers":
       return { command: { type: "listLayers" }, requestId };
