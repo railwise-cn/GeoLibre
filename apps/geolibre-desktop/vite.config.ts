@@ -11,6 +11,7 @@ import { bundledPlugins } from "./vite-plugins/bundled-plugins";
 import { copyCesiumAssets } from "./vite-plugins/copy-cesium-assets";
 import { copyRtlText } from "./vite-plugins/copy-rtl-text";
 import { copyVectorOps } from "./vite-plugins/copy-vector-ops";
+import { navigationFallbackDenylistForBase } from "./vite-pwa-navigation";
 import { proxyBinaryRequestGuarded } from "./vite-proxy-guard";
 
 const GEOAGENT_BROWSER_BUNDLE = "maplibre-gl-geoagent/dist/browser-";
@@ -831,7 +832,11 @@ function pwaPlugin(): Plugin[] {
       navigateFallback: "index.html",
       // Never SPA-fallback the sidecar proxy or any asset request; let those hit
       // the network/precache directly.
-      navigateFallbackDenylist: [/^\/sidecar\//, /^\/__geolibre_/, /\/[^/?]+\.[^/]+$/],
+      // The HZ deployment owns `/gis/` authentication and bare-entry dispatch.
+      // Exclude the configured app root from Workbox's navigation fallback so
+      // a previously cached GeoLibre shell cannot turn a fresh `/gis/` visit
+      // (including `?embed=1`) into an unauthenticated world-view app.
+      navigateFallbackDenylist: navigationFallbackDenylistForBase(APP_BASE),
       runtimeCaching: [
         {
           // Hashed build assets under /assets/ that the precache skips: the
