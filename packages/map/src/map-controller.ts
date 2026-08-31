@@ -110,6 +110,115 @@ export function cooperativeGesturesFromSearch(search?: string): boolean {
   return false;
 }
 
+/**
+ * Read an optional host-provided camera for an embedded HZ map.
+ *
+ * GeoLibre's standalone default is intentionally global (`[-100, 40]`, zoom
+ * 2). HZ embeds can provide a validated Ningbo (or project) camera in the URL
+ * so the MapLibre constructor starts at the useful view before the host's
+ * postMessage bootstrap arrives. No query parameter means the standalone
+ * default remains untouched.
+ *
+ * The parser returns only finite, bounded camera fields. A malformed center is
+ * rejected as a whole because a center is the anchor that prevents a world
+ * view flash; malformed optional orientation values are simply ignored.
+ */
+export function initialCameraFromSearch(
+  search?: string,
+): Partial<Pick<MapViewState, "center" | "zoom" | "bearing" | "pitch">> | undefined {
+  const query =
+    search ??
+    (typeof window !== "undefined" && window.location ? window.location.search : "");
+  const params = new URLSearchParams(query);
+  const centerValue = params.get("hzCenter")?.trim();
+  if (!centerValue) return undefined;
+
+  const centerParts = centerValue.split(",").map((part) => part.trim());
+  if (centerParts.length !== 2) return undefined;
+  const longitude = Number(centerParts[0]);
+  const latitude = Number(centerParts[1]);
+  if (
+    !Number.isFinite(longitude) ||
+    !Number.isFinite(latitude) ||
+    longitude < -180 ||
+    longitude > 180 ||
+    latitude < -85 ||
+    latitude > 85
+  ) {
+    return undefined;
+  }
+
+  const camera: Partial<Pick<MapViewState, "center" | "zoom" | "bearing" | "pitch">> = {
+    center: [longitude, latitude],
+  };
+  const optionalNumber = (
+    name: "hzZoom" | "hzBearing" | "hzPitch",
+    min: number,
+    max: number,
+  ): number | undefined => {
+    const value = params.get(name)?.trim();
+    if (!value) return undefined;
+    const number = Number(value);
+    return Number.isFinite(number) && number >= min && number <= max ? number : undefined;
+  };
+
+  const zoom = optionalNumber("hzZoom", 0, 24);
+  const bearing = optionalNumber("hzBearing", -360, 360);
+  const pitch = optionalNumber("hzPitch", 0, 85);
+  if (zoom !== undefined) camera.zoom = zoom;
+  if (bearing !== undefined) camera.bearing = bearing;
+  if (pitch !== undefined) camera.pitch = pitch;
+  return camera;
+}
+
+const MAP_ONLY_VALUES = new Set(["", "true", "1", "yes", "on"]);
+
+/**
+ * MapLibre's NavigationControl includes its own compass by default. GeoLibre
+ * mounts a dedicated compass control so its reset/heading behavior remains
+ * consistent across map modes; keep only the zoom +/- buttons here.
+ */
+export const NAVIGATION_CONTROL_OPTIONS = {
+  showCompass: false,
+  showZoom: true,
+} satisfies maplibregl.NavigationControlOptions;
+
+/**
+ * Controls that remain useful when the application chrome is hidden by
+ * `?maponly`.  The standalone application intentionally keeps a compact
+ * default control cluster, but an embedded map has no Controls menu through
+ * which a user can turn navigation back on.  Keep attribution and the layer
+ * switcher available while leaving product logos out of the map-only surface.
+ *
+ * A fresh object is returned for every call so MapController.init can merge it
+ * without allowing one map instance to mutate another instance's defaults.
+ */
+export function mapOnlyControlVisibilityFromSearch(
+  search?: string,
+): Partial<Record<BuiltInMapControl, boolean>> | undefined {
+  const query =
+    search ??
+    (typeof window !== "undefined" && window.location ? window.location.search : "");
+  const params = new URLSearchParams(query);
+  if (!params.has("maponly")) return undefined;
+  const value = params.get("maponly")?.trim().toLowerCase() ?? "";
+  if (!MAP_ONLY_VALUES.has(value)) return undefined;
+
+  return {
+    navigation: true,
+    fullscreen: true,
+    compass: true,
+    geolocate: true,
+    globe: true,
+    terrain: true,
+    scale: true,
+    attribution: true,
+    logo: false,
+    "maptoolkit-logo": false,
+    "layer-control": true,
+  };
+}
+
 /** Edge margin, in CSS pixels, kept free when fitting the camera to an extent. */
 const FIT_BOUNDS_PADDING = 40;
 const BLANK_BACKGROUND_LAYER_ID = "geolibre-blank-background";
@@ -2507,7 +2616,7 @@ export class MapController {
     if (!this.map || this.navigationControl || !this.controlVisibility.navigation) {
       return false;
     }
-    this.navigationControl = new maplibregl.NavigationControl();
+    this.navigationControl = new maplibregl.NavigationControl(NAVIGATION_CONTROL_OPTIONS);
     this.map.addControl(this.navigationControl, this.controlPositions.navigation);
     return true;
   }

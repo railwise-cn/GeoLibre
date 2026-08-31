@@ -38,6 +38,8 @@ import { isGlobeControlToggleClick } from "./globe-control-toggle";
 import {
   cooperativeGesturesFromSearch,
   createMapController,
+  initialCameraFromSearch,
+  mapOnlyControlVisibilityFromSearch,
   type MapController,
 } from "./map-controller";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -1122,6 +1124,14 @@ export const MapCanvas = memo(function MapCanvas({
   const canUseRemoteElevationRef = useRef<() => boolean>(() => true);
   canUseRemoteElevationRef.current = canUseRemoteElevation ?? (() => false);
 
+  // HZ embeds seed a useful city/project camera in the iframe URL. Keep that
+  // value authoritative for the first render: the store still contains the
+  // standalone project's last camera (often GeoLibre's global [-100, 40]
+  // default), and the ordinary camera effect below would otherwise immediately
+  // jump back to it before the embed handshake can deliver its setView.
+  const initialCamera = useMemo(() => initialCameraFromSearch(), []);
+  const skipInitialStoreViewRef = useRef(false);
+
   // loadProject resets the readout, but a lookup already in flight for the
   // previous project would repaint it a moment later -- including Earth to
   // Earth, where neither the body nor the pointer changed.
@@ -1166,11 +1176,23 @@ export const MapCanvas = memo(function MapCanvas({
     if (!containerRef.current || controller.current) return;
 
     const mc = createMapController();
+    // HZ embeds provide a validated initial camera in the URL so the
+    // MapLibre constructor never paints its standalone world view while the
+    // host session and business layers are bootstrapping. The host still owns
+    // the authoritative postMessage camera once the iframe is ready.
+    // Reset on every real map construction as well as React StrictMode's
+    // development-only setup/cleanup cycle. This is consumed by the first
+    // camera-sync effect after the constructor has painted the seeded view.
+    skipInitialStoreViewRef.current = Boolean(initialCamera);
     const map = mc.init(containerRef.current, {
       styleUrl: basemapStyleUrl,
-      mapView,
+      mapView: initialCamera ? { ...mapView, ...initialCamera } : mapView,
       mapPreferences,
       cooperativeGestures: cooperativeGesturesFromSearch(),
+      // Map-only embeds hide the application toolbar, so expose the native
+      // navigation controls directly on the canvas. Standalone maps retain
+      // their persisted/compact control defaults.
+      controlVisibility: mapOnlyControlVisibilityFromSearch(),
     });
     controller.current = mc;
     if (controllerRef) controllerRef.current = mc;
@@ -2035,6 +2057,10 @@ export const MapCanvas = memo(function MapCanvas({
   }, [photoLayerKey]);
 
   useEffect(() => {
+    if (skipInitialStoreViewRef.current) {
+      skipInitialStoreViewRef.current = false;
+      return;
+    }
     controller.current?.applyView(mapView);
   }, [mapView.center[0], mapView.center[1], mapView.zoom, mapView.bearing, mapView.pitch]);
 
