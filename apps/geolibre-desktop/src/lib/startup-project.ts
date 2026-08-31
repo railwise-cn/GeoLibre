@@ -1,4 +1,4 @@
-import type { MapProjection } from "@geolibre/core";
+import type { MapProjection, MapViewState } from "@geolibre/core";
 import type { StartupSettings } from "../hooks/useDesktopSettings";
 
 /**
@@ -58,6 +58,51 @@ export function mapProjectionFromSearch(search: string): MapProjection | null {
 }
 
 /**
+ * Read the optional HZ host camera used by an embedded map.
+ *
+ * GeoLibre's generic empty-workspace camera intentionally remains the world
+ * view. HZ-SMARTVIEW opts into a city camera with a small, explicitly named
+ * query contract so that the map is already over Ningbo when MapLibre is
+ * constructed (before the host's postMessage bootstrap arrives). The parser is
+ * deliberately strict and returns null for a malformed/partial payload; an
+ * arbitrary URL must never be able to put the map outside the valid world or
+ * persist an invalid camera into the app store.
+ */
+export function startupMapViewFromSearch(search: string): MapViewState | null {
+  const params = new URLSearchParams(search);
+  const centerValue = params.get("hzCenter")?.trim();
+  if (!centerValue) return null;
+  const centerParts = centerValue.split(",").map((value) => Number(value.trim()));
+  if (centerParts.length !== 2) return null;
+  const [lng, lat] = centerParts;
+  if (
+    !Number.isFinite(lng) ||
+    !Number.isFinite(lat) ||
+    (lng === 0 && lat === 0) ||
+    lng < -180 ||
+    lng > 180 ||
+    lat < -90 ||
+    lat > 90
+  ) {
+    return null;
+  }
+
+  const readNumber = (key: string, min: number, max: number, fallback: number): number => {
+    const raw = params.get(key);
+    if (raw === null || raw.trim() === "") return fallback;
+    const value = Number(raw.trim());
+    return Number.isFinite(value) && value >= min && value <= max ? value : fallback;
+  };
+
+  return {
+    center: [lng, lat],
+    zoom: readNumber("hzZoom", 0, 24, 10.5),
+    bearing: readNumber("hzBearing", -180, 180, 0),
+    pitch: readNumber("hzPitch", 0, 85, 0),
+  };
+}
+
+/**
  * What a launch has to settle before the shell may mount.
  *
  * - `payload` -- a `?project=`/`?data=` URL owns this launch. Its own loader
@@ -71,7 +116,7 @@ export function mapProjectionFromSearch(search: string): MapProjection | null {
 export type StartupPlan =
   | { kind: "payload" }
   | { kind: "restore"; path: string }
-  | { kind: "default"; projection: MapProjection };
+  | { kind: "default"; projection: MapProjection; mapView?: MapViewState };
 
 /**
  * Decide a launch's startup plan.
@@ -93,16 +138,20 @@ export function planStartup(options: {
   recentProjects: readonly RecentPath[];
   /** Optional URL projection override for an empty embedded workspace. */
   projection?: MapProjection | null;
+  /** Optional host camera override for an empty embedded workspace. */
+  mapView?: MapViewState | null;
 }): StartupPlan {
   if (options.explicitPayload) return { kind: "payload" };
   const path = options.desktop
     ? startupProjectPath(options.settings, options.recentProjects)
     : null;
   if (path) return { kind: "restore", path };
-  return {
+  const plan: StartupPlan = {
     kind: "default",
     projection: options.projection ?? startupDefaultProjection(options.settings),
   };
+  if (options.mapView) plan.mapView = options.mapView;
+  return plan;
 }
 
 /**

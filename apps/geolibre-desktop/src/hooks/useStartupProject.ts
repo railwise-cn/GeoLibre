@@ -1,4 +1,4 @@
-import { useAppStore, type MapProjection } from "@geolibre/core";
+import { useAppStore, type MapProjection, type MapViewState } from "@geolibre/core";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { dataUrlParameters, serviceUrlParameter } from "../lib/data-url";
@@ -7,6 +7,7 @@ import { projectUrlFromLocation } from "../lib/project-url";
 import {
   mapProjectionFromSearch,
   planStartup,
+  startupMapViewFromSearch,
   startupDefaultProjection,
   type StartupPlan,
 } from "../lib/startup-project";
@@ -68,16 +69,20 @@ function currentStartupPlan(): StartupPlan {
     projection: mapProjectionFromSearch(
       typeof window === "undefined" ? "" : window.location.search,
     ),
+    mapView: startupMapViewFromSearch(
+      typeof window === "undefined" ? "" : window.location.search,
+    ),
   });
 }
 
 /** Seed the empty workspace's projection, without marking the project dirty. */
-function applyDefaultProjection(projection: MapProjection): void {
+function applyDefaultProjection(projection: MapProjection, mapView?: MapViewState): void {
   useAppStore.setState((state) => ({
     preferences: {
       ...state.preferences,
       map: { ...state.preferences.map, projection },
     },
+    ...(mapView ? { mapView } : {}),
   }));
 }
 
@@ -105,7 +110,7 @@ export function useStartupProject(): {
   // rendered, and re-running the initializer would set the same value.
   const [restoring, setRestoring] = useState(() => {
     const plan = currentStartupPlan();
-    if (plan.kind === "default") applyDefaultProjection(plan.projection);
+    if (plan.kind === "default") applyDefaultProjection(plan.projection, plan.mapView);
     return plan.kind === "restore";
   });
 

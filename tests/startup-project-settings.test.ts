@@ -7,6 +7,7 @@ import {
 import {
   mapProjectionFromSearch,
   planStartup,
+  startupMapViewFromSearch,
   startupDefaultProjection,
   startupProjectPath,
   startupSettingsAfterForcedSaveAs,
@@ -82,6 +83,36 @@ describe("mapProjectionFromSearch", () => {
     assert.equal(mapProjectionFromSearch(""), null);
     assert.equal(mapProjectionFromSearch("?projection=lambert"), null);
     assert.equal(mapProjectionFromSearch("?projection="), null);
+  });
+});
+
+describe("startupMapViewFromSearch", () => {
+  it("accepts the constrained HZ Ningbo camera", () => {
+    assert.deepEqual(
+      startupMapViewFromSearch("?hzCenter=121.55%2C29.87&hzZoom=10.5&hzBearing=0&hzPitch=0"),
+      { center: [121.55, 29.87], zoom: 10.5, bearing: 0, pitch: 0 },
+    );
+  });
+
+  it("uses bounded fallbacks for optional camera values", () => {
+    assert.deepEqual(
+      startupMapViewFromSearch("?hzCenter=121.55,29.87&hzZoom=999&hzBearing=bad&hzPitch=-1"),
+      { center: [121.55, 29.87], zoom: 10.5, bearing: 0, pitch: 0 },
+    );
+  });
+
+  it("rejects missing, malformed, zero, and out-of-range centers", () => {
+    for (const search of [
+      "",
+      "?hzZoom=10",
+      "?hzCenter=121.55",
+      "?hzCenter=0,0",
+      "?hzCenter=181,29.87",
+      "?hzCenter=121.55,91",
+      "?hzCenter=not-a-coordinate",
+    ]) {
+      assert.equal(startupMapViewFromSearch(search), null, search);
+    }
   });
 });
 
@@ -166,6 +197,30 @@ describe("planStartup", () => {
         projection: "mercator",
       }),
       { kind: "default", projection: "mercator" },
+    );
+  });
+
+  it("uses a valid host camera only for an empty workspace", () => {
+    const mapView = startupMapViewFromSearch("?hzCenter=121.55,29.87&hzZoom=10.5");
+    assert.deepEqual(
+      planStartup({
+        explicitPayload: false,
+        desktop: false,
+        settings: DEFAULT_STARTUP_SETTINGS,
+        recentProjects: [],
+        mapView,
+      }),
+      { kind: "default", projection: "globe", mapView },
+    );
+    assert.deepEqual(
+      planStartup({
+        explicitPayload: true,
+        desktop: false,
+        settings: DEFAULT_STARTUP_SETTINGS,
+        recentProjects: [],
+        mapView,
+      }),
+      { kind: "payload" },
     );
   });
 
