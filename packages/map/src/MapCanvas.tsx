@@ -1192,6 +1192,8 @@ export const MapCanvas = memo(function MapCanvas({
       // Map-only embeds hide the application toolbar, so expose the native
       // navigation controls directly on the canvas. Standalone maps retain
       // their persisted/compact control defaults.
+      // The parser also folds an optional HZ `hzControls` policy into the
+      // map-only defaults, enforcing the legal attribution/required controls.
       controlVisibility: mapOnlyControlVisibilityFromSearch(),
     });
     controller.current = mc;

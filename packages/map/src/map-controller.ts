@@ -174,6 +174,101 @@ export function initialCameraFromSearch(
 const MAP_ONLY_VALUES = new Set(["", "true", "1", "yes", "on"]);
 
 /**
+ * URL aliases accepted by the HZ host when it forwards its server-side GIS
+ * control policy to an embedded map. Keep this allowlist in one place so an
+ * arbitrary query key can never become a map-control property.
+ */
+const EMBED_CONTROL_ALIASES: Record<string, BuiltInMapControl> = {
+  navigation: "navigation",
+  zoom: "navigation",
+  fullscreen: "fullscreen",
+  compass: "compass",
+  geolocate: "geolocate",
+  locate: "geolocate",
+  globe: "globe",
+  terrain: "terrain",
+  scale: "scale",
+  attribution: "attribution",
+  logo: "logo",
+  "maptoolkit-logo": "maptoolkit-logo",
+  maptoolkitlogo: "maptoolkit-logo",
+  "layer-control": "layer-control",
+  layercontrol: "layer-control",
+  layers: "layer-control",
+};
+
+function controlAlias(value: string): BuiltInMapControl | undefined {
+  return EMBED_CONTROL_ALIASES[value.trim().toLowerCase().replace(/_/g, "-")];
+}
+
+function controlBoolean(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value;
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (["true", "1", "yes", "on"].includes(normalized)) return true;
+  if (["false", "0", "no", "off"].includes(normalized)) return false;
+  return undefined;
+}
+
+/**
+ * Parse the optional `hzControls` policy. The preferred representation is a
+ * URL-encoded JSON object, e.g. `{"zoom":true,"layerControl":true}`. A
+ * compact comma/space separated list is accepted for hand-authored links;
+ * prefixing a token with `!` or `-` explicitly hides that control. Unknown
+ * names and malformed values are ignored. The result is a partial map so the
+ * map-only defaults remain in force for fields the host did not specify.
+ */
+export function embedControlVisibilityFromSearch(
+  search?: string,
+): Partial<Record<BuiltInMapControl, boolean>> {
+  const query =
+    search ??
+    (typeof window !== "undefined" && window.location ? window.location.search : "");
+  const params = new URLSearchParams(query);
+  const raw = params.get("hzControls")?.trim();
+  if (!raw) return {};
+
+  const result: Partial<Record<BuiltInMapControl, boolean>> = {};
+  let parsedObject: unknown;
+  try {
+    parsedObject = JSON.parse(raw);
+  } catch {
+    parsedObject = undefined;
+  }
+
+  if (parsedObject && typeof parsedObject === "object" && !Array.isArray(parsedObject)) {
+    for (const [key, value] of Object.entries(parsedObject as Record<string, unknown>)) {
+      const alias = controlAlias(key);
+      const visible = controlBoolean(value);
+      if (alias && visible !== undefined) result[alias] = visible;
+    }
+    return result;
+  }
+
+  // A list is deliberately additive: omitted controls retain the normal
+  // map-only defaults instead of unexpectedly disappearing from a hand-made
+  // URL. `!name`/`-name` are the explicit opt-out forms.
+  raw
+    .split(/[\s,;|]+/)
+    .map((token) => token.trim())
+    .filter(Boolean)
+    .forEach((token) => {
+      const hidden = token.startsWith("!") || token.startsWith("-");
+      const body = hidden ? token.slice(1) : token;
+      const separator = body.search(/[=:]/);
+      if (separator >= 0) {
+        const alias = controlAlias(body.slice(0, separator));
+        const visible = controlBoolean(body.slice(separator + 1));
+        if (alias && visible !== undefined) result[alias] = visible;
+        return;
+      }
+      const alias = controlAlias(body);
+      if (alias) result[alias] = !hidden;
+    });
+  return result;
+}
+
+/**
  * MapLibre's NavigationControl includes its own compass by default. GeoLibre
  * mounts a dedicated compass control so its reset/heading behavior remains
  * consistent across map modes; keep only the zoom +/- buttons here.
@@ -200,23 +295,52 @@ export function mapOnlyControlVisibilityFromSearch(
     search ??
     (typeof window !== "undefined" && window.location ? window.location.search : "");
   const params = new URLSearchParams(query);
-  if (!params.has("maponly")) return undefined;
+  const mapOnly = params.has("maponly");
   const value = params.get("maponly")?.trim().toLowerCase() ?? "";
-  if (!MAP_ONLY_VALUES.has(value)) return undefined;
+  if (!mapOnly && !params.has("hzControls")) return undefined;
+  if (mapOnly && !MAP_ONLY_VALUES.has(value)) {
+    // An explicitly false `maponly` is still allowed to carry a host control
+    // policy for a viewer embed; without `hzControls` preserve standalone
+    // defaults exactly as before.
+    if (!params.has("hzControls")) return undefined;
+  }
 
-  return {
-    navigation: true,
-    fullscreen: true,
-    compass: true,
-    geolocate: true,
-    globe: true,
-    terrain: true,
-    scale: true,
-    attribution: true,
-    logo: false,
-    "maptoolkit-logo": false,
-    "layer-control": true,
+  const controls: Partial<Record<BuiltInMapControl, boolean>> = {
+    ...(mapOnly && MAP_ONLY_VALUES.has(value)
+      ? {
+          navigation: true,
+          fullscreen: true,
+          compass: true,
+          geolocate: true,
+          globe: true,
+          terrain: true,
+          scale: true,
+          attribution: true,
+          logo: false,
+          "maptoolkit-logo": false,
+          "layer-control": true,
+        }
+      : {}),
+    ...embedControlVisibilityFromSearch(query),
   };
+  // Product/branding controls stay hidden in map-only mode even when a stale
+  // persisted URL policy contains them. Attribution is legally required and
+  // therefore cannot be disabled by an embed hint.
+  if (controls.attribution === false) controls.attribution = true;
+  if (mapOnly && MAP_ONLY_VALUES.has(value)) {
+    // These controls are the minimum usable surface once the surrounding
+    // GeoLibre chrome is hidden. A server policy may tune optional controls,
+    // but it must not remove the basic map operations from an HZ map-only
+    // embed.
+    controls.navigation = true;
+    controls.fullscreen = true;
+    controls.compass = true;
+    controls["layer-control"] = true;
+    controls.logo = false;
+    controls["maptoolkit-logo"] = false;
+    controls.attribution = true;
+  }
+  return controls;
 }
 
 /** Edge margin, in CSS pixels, kept free when fitting the camera to an extent. */

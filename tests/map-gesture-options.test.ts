@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   cooperativeGesturesFromSearch,
+  embedControlVisibilityFromSearch,
   initialCameraFromSearch,
   mapOnlyControlVisibilityFromSearch,
   NAVIGATION_CONTROL_OPTIONS,
@@ -77,6 +78,66 @@ describe("map-only built-in controls", () => {
     assert.notEqual(first, second);
     first.navigation = false;
     assert.equal(second.navigation, true);
+  });
+
+  it("parses a host JSON control policy without accepting unknown fields", () => {
+    assert.deepEqual(
+      embedControlVisibilityFromSearch(
+        `?hzControls=${encodeURIComponent(JSON.stringify({
+          zoom: false,
+          fullscreen: true,
+          layerControl: false,
+          attribution: false,
+          madeUpControl: true,
+        }))}`,
+      ),
+      {
+        navigation: false,
+        fullscreen: true,
+        "layer-control": false,
+        attribution: false,
+      },
+    );
+  });
+
+  it("accepts a compact allow/deny control list", () => {
+    assert.deepEqual(embedControlVisibilityFromSearch("?hzControls=zoom,fullscreen,!layers,-compass"), {
+      navigation: true,
+      fullscreen: true,
+      "layer-control": false,
+      compass: false,
+    });
+  });
+
+  it("ignores malformed policies and preserves map-only legal controls", () => {
+    assert.deepEqual(mapOnlyControlVisibilityFromSearch("?maponly=1&hzControls={bad"), {
+      navigation: true,
+      fullscreen: true,
+      compass: true,
+      geolocate: true,
+      globe: true,
+      terrain: true,
+      scale: true,
+      attribution: true,
+      logo: false,
+      "maptoolkit-logo": false,
+      "layer-control": true,
+    });
+    assert.equal(
+      mapOnlyControlVisibilityFromSearch(
+        `?maponly=1&hzControls=${encodeURIComponent(JSON.stringify({
+          navigation: false,
+          fullscreen: false,
+          compass: false,
+          layerControl: false,
+          attribution: false,
+          logo: true,
+        }))}`,
+      )?.navigation,
+      true,
+    );
+    assert.equal(mapOnlyControlVisibilityFromSearch("?maponly=1&hzControls=attribution=false")?.attribution, true);
+    assert.equal(mapOnlyControlVisibilityFromSearch("?hzControls=attribution=false")?.attribution, true);
   });
 });
 
